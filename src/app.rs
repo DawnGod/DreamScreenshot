@@ -24,6 +24,8 @@ pub struct DreamScreenshotApp {
     drag_current: Option<ImagePoint>,
     selection: Option<SelectionRect>,
     ocr_result: Option<OcrResult>,
+    ocr_languages: Vec<String>,
+    ocr_language: String,
     canvas_size: Option<(f64, f64)>,
 }
 
@@ -295,11 +297,27 @@ impl DreamScreenshotApp {
         cx.notify();
     }
 
+    fn select_ocr_language(
+        &mut self,
+        language: String,
+        _: &ClickEvent,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.ocr_languages.iter().any(|installed| installed == &language) {
+            self.ocr_language = language;
+            self.ocr_result = None;
+            self.status = format!("OCR 语言已切换为 {}。", self.ocr_language);
+            cx.notify();
+        }
+    }
+
     fn recognize_text(&mut self, _: &ClickEvent, _: &mut Window, cx: &mut Context<Self>) {
         let Some(document) = self.active_document.clone() else {
             return;
         };
         let selection = self.selection;
+        let requested_language = self.ocr_language.clone();
         self.status = if selection.is_some() {
             "正在识别选区文字…".into()
         } else {
@@ -309,6 +327,18 @@ impl DreamScreenshotApp {
 
         cx.spawn(async move |this, cx| {
             let result = cx.background_spawn(async move {
+                let languages = ocr::available_languages()?;
+                anyhow::ensure!(
+                    !languages.is_empty(),
+                    "没有检测到 Tesseract 语言包，请安装 eng、chi_sim 或 chi_tra"
+                );
+                let language = if languages.contains(&requested_language) {
+                    requested_language
+                } else if languages.iter().any(|item| item == "eng") {
+                    "eng".to_owned()
+                } else {
+                    languages[0].clone()
+                };
                 let target = match selection {
                     Some(selection) => document.crop(selection)?,
                     None => document,
@@ -316,16 +346,20 @@ impl DreamScreenshotApp {
                 let Some(path) = target.preview_path() else {
                     anyhow::bail!("图像没有可供 OCR 使用的预览文件");
                 };
-                ocr::recognize(path, "eng")
+                let recognized = ocr::recognize(path, &language)?;
+                Ok::<_, anyhow::Error>((recognized, languages, language))
             }).await;
 
             let _ = this.update(cx, |this, cx| {
                 match result {
-                    Ok(result) => {
+                    Ok((result, languages, language)) => {
                         this.status = format!(
-                            "OCR 完成 · {} 个文字块",
+                            "OCR 完成 · 语言 {} · {} 个文字块",
+                            language,
                             result.words.len()
                         );
+                        this.ocr_languages = languages;
+                        this.ocr_language = language;
                         this.ocr_result = Some(result);
                     }
                     Err(error) => {
@@ -615,6 +649,46 @@ impl Render for DreamScreenshotApp {
                                 )
                             }),
                     )
+                    .when(!self.ocr_languages.is_empty(), |panel| {
+                        panel.child(
+                            div()
+                                .flex()
+                                .flex_wrap()
+                                .items_center()
+                                .gap(px(8.))
+                                .child(div().text_color(rgb(0xaeb5c2)).child("OCR 语言"))
+                                .children(self.ocr_languages.iter().map(|language| {
+                                    let code = language.clone();
+                                    let label = match language.as_str() {
+                                        "eng" => "English",
+                                        "chi_sim" => "简体中文",
+                                        "chi_tra" => "繁體中文",
+                                        _ => language.as_str(),
+                                    }.to_owned();
+                                    div()
+                                        .id(("ocr-language", code.clone()))
+                                        .px(px(10.))
+                                        .py(px(6.))
+                                        .rounded(px(6.))
+                                        .bg(if self.ocr_language == code {
+                                            rgb(0x276749)
+                                        } else {
+                                            rgb(0x292e38)
+                                        })
+                                        .border_1()
+                                        .border_color(if self.ocr_language == code {
+                                            rgb(0x55d6be)
+                                        } else {
+                                            rgb(0x3a414d)
+                                        })
+                                        .cursor_pointer()
+                                        .on_click(cx.listener(move |this, event, window, cx| {
+                                            this.select_ocr_language(code.clone(), event, window, cx);
+                                        }))
+                                        .child(label)
+                                })),
+                        )
+                    })
                     .child(
                         div()
                             .flex()
