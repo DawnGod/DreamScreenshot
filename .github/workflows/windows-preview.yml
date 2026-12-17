@@ -1,0 +1,86 @@
+name: Windows Preview
+
+on:
+  push:
+    branches:
+      - phase-1/capture-image-selection
+    paths:
+      - "Cargo.toml"
+      - "src/**"
+      - "README.md"
+      - ".github/workflows/windows-preview.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: windows-preview-\${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build-and-publish:
+    name: Build and publish Windows x64 preview
+    runs-on: windows-latest
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Build release executable
+        run: cargo build --release
+
+      - name: Package Windows preview
+        shell: pwsh
+        run: |
+          $packageDirectory = "dist/package"
+          New-Item -ItemType Directory -Force -Path $packageDirectory | Out-Null
+          Copy-Item "target/release/dream-screenshot.exe" "$packageDirectory/dream-screenshot.exe"
+          @"
+          DreamScreenshot - Windows x64 preview
+
+          Run dream-screenshot.exe to open the application.
+
+          OCR requirement:
+          OCR requires Tesseract OCR for Windows and at least one language data file.
+          Install Tesseract and put tesseract.exe on PATH, or place it beside the
+          application in one of these locations:
+            - tesseract.exe
+            - tesseract/tesseract.exe
+            - resources/tesseract.exe
+            - resources/tesseract/tesseract.exe
+
+          You can also set DREAMSCREENSHOT_TESSERACT_EXE to the full path of
+          tesseract.exe. The image capture and annotation tools do not require OCR.
+
+          This is a preview build, not a stable release.
+          "@ | Set-Content -Encoding utf8 "$packageDirectory/README-WINDOWS.txt"
+          Compress-Archive -Path "$packageDirectory/*" -DestinationPath "dist/DreamScreenshot-windows-x64.zip" -Force
+
+      - name: Upload build artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: DreamScreenshot-windows-x64
+          path: dist/DreamScreenshot-windows-x64.zip
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Publish GitHub preview release
+        if: github.event_name == 'push'
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: windows-preview-\${{ github.run_number }}
+          target_commitish: \${{ github.sha }}
+          name: Windows Preview #\${{ github.run_number }}
+          body: |
+            Windows x64 preview build from commit \${{ github.sha }}.
+
+            This is a preview build for reviewing the current screenshot and annotation workflow.
+            It is not a stable release.
+
+            OCR requires a separately installed Windows Tesseract runtime and language data.
+          prerelease: true
+          make_latest: false
+          files: dist/DreamScreenshot-windows-x64.zip
