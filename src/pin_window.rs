@@ -48,7 +48,7 @@ pub fn open<T: 'static>(document: ImageDocument, cx: &mut Context<T>) -> Result<
         size(px(window_width), px(window_height)),
     );
 
-    cx.open_window(
+    let _window = cx.open_window(
         WindowOptions::default()
             .window_bounds(WindowBounds::Windowed(bounds))
             .kind(WindowKind::PopUp),
@@ -58,8 +58,7 @@ pub fn open<T: 'static>(document: ImageDocument, cx: &mut Context<T>) -> Result<
                 preview_path,
             })
         },
-    )
-    .detach();
+    )?;
 
     Ok(())
 }
