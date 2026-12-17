@@ -26,6 +26,7 @@ pub struct DreamScreenshotApp {
     ocr_result: Option<OcrResult>,
     ocr_languages: Vec<String>,
     ocr_language: String,
+    selected_ocr_word: Option<usize>,
     ocr_generation: u64,
     canvas_size: Option<(f64, f64)>,
 }
@@ -34,6 +35,7 @@ impl DreamScreenshotApp {
     fn clear_ocr_result(&mut self) {
         self.ocr_generation = self.ocr_generation.wrapping_add(1);
         self.ocr_result = None;
+        self.selected_ocr_word = None;
     }
 
     fn refresh_monitors(&mut self, _: &ClickEvent, _: &mut Window, cx: &mut Context<Self>) {
@@ -204,6 +206,41 @@ impl DreamScreenshotApp {
             f64::from(bounds.size.height),
         ));
 
+        // Prefer a word hit over starting a drag selection. This makes OCR
+        // boxes directly selectable without interfering with normal drags.
+        let local_point = ImagePoint {
+            x: f64::from(event.position.x - bounds.origin.x),
+            y: f64::from(event.position.y - bounds.origin.y),
+        };
+        let word_hit = ImageViewport::contain(
+            Rect {
+                x: 0.0,
+                y: 0.0,
+                width: f64::from(bounds.size.width),
+                height: f64::from(bounds.size.height),
+            },
+            document.width(),
+            document.height(),
+        )
+        .and_then(|viewport| viewport.to_image_point(local_point))
+        .and_then(|point| {
+            self.ocr_result.as_ref().and_then(|result| {
+                result.words.iter().position(|word| {
+                    point.x >= f64::from(word.left)
+                        && point.y >= f64::from(word.top)
+                        && point.x < f64::from(word.left) + f64::from(word.width)
+                        && point.y < f64::from(word.top) + f64::from(word.height)
+                })
+            })
+        });
+
+        if let Some(index) = word_hit {
+            self.selected_ocr_word = Some(index);
+            self.status = "已选中 OCR 文字块，可以复制文字。".into();
+            cx.notify();
+            return;
+        }
+
         if let Some(point) = image_point_at(
             event.position,
             bounds,
@@ -323,6 +360,27 @@ impl DreamScreenshotApp {
             self.status = format!("OCR 语言已切换为 {}。", self.ocr_language);
             cx.notify();
         }
+    }
+
+    fn copy_selected_ocr_word(
+        &mut self,
+        _: &ClickEvent,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(text) = self
+            .selected_ocr_word
+            .and_then(|index| self.ocr_result.as_ref()?.words.get(index))
+            .map(|word| word.text.clone())
+        else {
+            return;
+        };
+
+        match crate::clipboard::write_text(&text) {
+            Ok(()) => self.status = "已将所选 OCR 文字复制到剪贴板。".into(),
+            Err(error) => self.status = format!("复制文字失败：{error:#}"),
+        }
+        cx.notify();
     }
 
     fn recognize_text(&mut self, _: &ClickEvent, _: &mut Window, cx: &mut Context<Self>) {
@@ -681,6 +739,20 @@ impl Render for DreamScreenshotApp {
                                     .on_click(cx.listener(Self::recognize_text))
                                     .child(if self.selection.is_some() { "识别选区文字" } else { "识别整张图片" }),
                             )
+                            .when(self.selected_ocr_word.is_some(), |row| {
+                                row.child(
+                                    div()
+                                        .id("copy-selected-ocr-word")
+                                        .px(px(14.))
+                                        .py(px(9.))
+                                        .rounded(px(8.))
+                                        .bg(rgb(0x8a6d2f))
+                                        .text_color(rgb(0xffffff))
+                                        .cursor_pointer()
+                                        .on_click(cx.listener(Self::copy_selected_ocr_word))
+                                        .child("复制所选文字"),
+                                )
+                            })
                             .child(
                                 div()
                                     .id("import-image")
@@ -838,6 +910,7 @@ impl Render for DreamScreenshotApp {
                                 )
                             })
                             .children(ocr_word_overlays.iter().enumerate().map(|(index, rect)| {
+                                let selected = self.selected_ocr_word == Some(index);
                                 div()
                                     .id(("ocr-word-box", index as u32))
                                     .absolute()
@@ -845,9 +918,17 @@ impl Render for DreamScreenshotApp {
                                     .top(px(rect.y as f32))
                                     .w(px(rect.width as f32))
                                     .h(px(rect.height as f32))
-                                    .border_1()
-                                    .border_color(rgb(0x55d6be))
-                                    .bg(rgba(0x55d6be18))
+                                    .border(if selected { px(2.) } else { px(1.) })
+                                    .border_color(if selected {
+                                        rgb(0xf6c85f)
+                                    } else {
+                                        rgb(0x55d6be)
+                                    })
+                                    .bg(if selected {
+                                        rgba(0xf6c85f30)
+                                    } else {
+                                        rgba(0x55d6be18)
+                                    })
                             }))
                             .on_mouse_down_all({
                                 let view = cx.weak_entity();
