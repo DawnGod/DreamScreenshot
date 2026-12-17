@@ -17,7 +17,9 @@ The first implementation stage is focused on screenshot capture and the image-do
 
 The initial OCR workflow is connected to the image UI: it can recognize either the current selection or the full image through local Tesseract and display extracted text. TSV word boxes and confidence are parsed by the OCR service. The service discovers installed Tesseract language packs and the UI allows switching between installed languages. Word-box geometry is translated back into source-image coordinates for selection OCR, clipped to image bounds, and rendered through the same contain-fit viewport as the image. Clicking a word box selects it and allows copying that word to the system clipboard; stale results are discarded when the image, selection, or OCR language changes.
 
-The repository also contains serializable annotation primitives, SQLite clipboard history, and text/bitmap clipboard access, whose full user-facing workflows are still pending. HTML, RTF, file-list clipboard flavors, annotation editing, and background clipboard watching remain follow-up tasks. The database model is designed to accommodate additional MIME types.
+The image editor now includes select, rectangle, arrow, freehand, and text annotation tools. Annotation geometry is stored in source-image pixel coordinates and rendered through the contain-fit image viewport; the tool strip includes color selection, selection highlighting, undo, deletion, and clear. Text annotations use a GPUI text input handler so Windows IME composition is supported. Annotation state is currently per open image and is cleared when another image is loaded.
+
+The repository also contains SQLite clipboard history and text/bitmap clipboard access, whose full user-facing workflows are still pending. HTML, RTF, file-list clipboard flavors, and background clipboard watching remain follow-up tasks. The database model is designed to accommodate additional MIME types.
 
 ## Requirements
 
