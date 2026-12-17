@@ -1,6 +1,6 @@
 use gpui::{
     prelude::*, Bounds, ClickEvent, DispatchPhase, Hitbox, MouseButton, MouseDownEvent,
-    MouseMoveEvent, MouseUpEvent, Pixels, Point as UiPoint, Window, WindowOptions, Context,
+    MouseMoveEvent, MouseUpEvent, Pixels, Point as UiPoint, Window, Context,
 };
 use std::path::PathBuf;
 
@@ -110,7 +110,7 @@ impl DreamScreenshotApp {
         let Some(document) = self.active_document.as_ref() else {
             return;
         };
-        let bounds = hitbox.bounds;
+        let bounds = hitbox.bounds.clone();
         self.canvas_size = Some((
             f64::from(bounds.size.width),
             f64::from(bounds.size.height),
@@ -217,7 +217,7 @@ impl DreamScreenshotApp {
 
     fn crop_selection(&mut self, _: &ClickEvent, _: &mut Window, cx: &mut Context<Self>) {
         let (Some(document), Some(selection)) =
-            (self.active_document.clone(), self.selection.take())
+            (self.active_document.clone(), self.selection)
         else {
             return;
         };
