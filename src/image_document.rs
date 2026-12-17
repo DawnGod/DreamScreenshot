@@ -54,8 +54,14 @@ impl ImageDocument {
         let image = reader
             .decode()
             .with_context(|| format!("decoding image file: {}", path.display()))?;
+        let preview_file = write_preview(&image)?;
 
-        Ok(Self::new(image, ImageOrigin::File { path }))
+        Ok(Self {
+            id: Uuid::new_v4(),
+            origin: ImageOrigin::File { path },
+            image: Arc::new(image),
+            preview_file: Some(Arc::new(preview_file)),
+        })
     }
 
     pub fn from_capture(image: DynamicImage, monitor_name: impl Into<String>) -> Result<Self> {
@@ -93,12 +99,13 @@ impl ImageDocument {
     /// Returns a stable path suitable for GPUI's `img(path)` loader.
     /// Generated paths are backed by a NamedTempFile owned by this document.
     pub fn preview_path(&self) -> Option<&Path> {
-        match &self.origin {
-            ImageOrigin::File { path } => Some(path.as_path()),
-            ImageOrigin::ScreenCapture { .. } | ImageOrigin::Derived { .. } => {
-                self.preview_file.as_ref().map(|file| file.path())
-            }
-        }
+        self.preview_file
+            .as_ref()
+            .map(|file| file.path())
+            .or_else(|| match &self.origin {
+                ImageOrigin::File { path } => Some(path.as_path()),
+                ImageOrigin::ScreenCapture { .. } | ImageOrigin::Derived { .. } => None,
+            })
     }
 
     pub fn crop(&self, selection: SelectionRect) -> Result<Self> {
