@@ -362,7 +362,7 @@ impl DreamScreenshotApp {
                         Some(selection) => {
                             let crop = selection
                                 .to_pixels(image_width, image_height)
-                                .context("选区不包含有效的图像区域")?;
+                                .ok_or_else(|| anyhow::anyhow!("选区不包含有效的图像区域"))?;
                             let target = document.crop_pixels(crop)?;
                             (target, crop.x, crop.y)
                         }
