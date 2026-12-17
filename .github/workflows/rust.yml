@@ -30,7 +30,7 @@ jobs:
       - name: Format Rust sources
         run: cargo fmt --all
       - name: Commit formatting changes on branch pushes
-        if: github.event_name == 'push'
+        if: github.event_name == 'push' && matrix.os == 'windows-latest'
         shell: bash
         run: |
           if ! git diff --quiet; then
