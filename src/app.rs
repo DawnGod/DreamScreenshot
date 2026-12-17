@@ -1,17 +1,44 @@
 use gpui::{
-    prelude::*, div, img, px, rgb, rgba, Bounds, ClickEvent, Context, DispatchPhase,
-    FontWeight, Hitbox, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent,
-    ObjectFit, Pixels, Point as UiPoint, Window,
+    canvas, point, prelude::*, div, img, px, rgb, rgba, Bounds, ClickEvent, Context,
+    DispatchPhase, FontWeight, Hitbox, MouseButton, MouseDownEvent, MouseMoveEvent,
+    MouseUpEvent, ObjectFit, PathBuilder, Pixels, Point as UiPoint, TextAlign, TextRun,
+    Window,
 };
 use std::path::PathBuf;
 
+use uuid::Uuid;
+
 use crate::{
+    annotation::{Annotation, AnnotationKind, Point as AnnotationPoint},
+    text_entry::AnnotationTextEntry,
     capture,
     capture::MonitorInfo,
     image_document::{ImageDocument, ImageOrigin},
     selection::{ImageViewport, PixelRect, Point as ImagePoint, Rect, SelectionRect},
     ocr::{self, OcrResult},
 };
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+enum AnnotationTool {
+    #[default]
+    Select,
+    Rectangle,
+    Arrow,
+    Freehand,
+    Text,
+}
+
+impl AnnotationTool {
+    fn label(self) -> &'static str {
+        match self {
+            Self::Select => "选择",
+            Self::Rectangle => "矩形",
+            Self::Arrow => "箭头",
+            Self::Freehand => "画笔",
+            Self::Text => "文字",
+        }
+    }
+}
 
 #[derive(Default)]
 pub struct DreamScreenshotApp {
@@ -28,14 +55,132 @@ pub struct DreamScreenshotApp {
     ocr_language: String,
     selected_ocr_word: Option<usize>,
     ocr_generation: u64,
+    annotation_tool: AnnotationTool,
+    annotations: Vec<Annotation>,
+    annotation_history: Vec<Vec<Annotation>>,
+    annotation_color: String,
+    annotation_stroke_width: f32,
+    annotation_start: Option<ImagePoint>,
+    annotation_current: Option<ImagePoint>,
+    annotation_freehand_points: Vec<AnnotationPoint>,
+    selected_annotation: Option<Uuid>,
+    annotation_text_entry: Option<gpui::Entity<AnnotationTextEntry>>,
     canvas_size: Option<(f64, f64)>,
 }
 
 impl DreamScreenshotApp {
+    pub fn with_text_entry(entry: gpui::Entity<AnnotationTextEntry>) -> Self {
+        Self {
+            annotation_text_entry: Some(entry),
+            ..Self::default()
+        }
+    }
+
     fn clear_ocr_result(&mut self) {
         self.ocr_generation = self.ocr_generation.wrapping_add(1);
         self.ocr_result = None;
         self.selected_ocr_word = None;
+    }
+
+    fn current_annotation_color(&self) -> &str {
+        if self.annotation_color.is_empty() {
+            "ff595e"
+        } else {
+            self.annotation_color.trim_start_matches('#')
+        }
+    }
+
+    fn record_annotation_undo(&mut self) {
+        if self.annotation_history.len() == 50 {
+            self.annotation_history.remove(0);
+        }
+        self.annotation_history.push(self.annotations.clone());
+    }
+
+    fn add_annotation(&mut self, annotation: Annotation) {
+        if self.annotations.len() >= 500 {
+            self.status = "单张图片最多保留 500 个标注，请先撤销或清空部分标注。".into();
+            return;
+        }
+        self.record_annotation_undo();
+        self.selected_annotation = Some(annotation.id);
+        self.annotations.push(annotation);
+        self.status = format!("已添加标注 · 当前 {} 个", self.annotations.len());
+    }
+
+    fn choose_annotation_tool(
+        &mut self,
+        tool: AnnotationTool,
+        _: &ClickEvent,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.annotation_tool = tool;
+        self.annotation_start = None;
+        self.annotation_current = None;
+        self.annotation_freehand_points.clear();
+        self.drag_start = None;
+        self.drag_current = None;
+        self.status = match tool {
+            AnnotationTool::Select => "选择工具：点击标注可选中，拖动图片可创建 OCR 选区。".into(),
+            AnnotationTool::Rectangle => "矩形工具：在图片上拖动以绘制矩形。".into(),
+            AnnotationTool::Arrow => "箭头工具：从起点拖到终点以绘制箭头。".into(),
+            AnnotationTool::Freehand => "画笔工具：按住鼠标左键自由绘制。".into(),
+            AnnotationTool::Text => "文字工具：先编辑文字内容，再点击图片放置标注。".into(),
+        };
+        cx.notify();
+    }
+
+    fn choose_annotation_color(
+        &mut self,
+        color: &'static str,
+        _: &ClickEvent,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.annotation_color = color.to_owned();
+        cx.notify();
+    }
+
+    fn undo_annotation(&mut self, _: &ClickEvent, _: &mut Window, cx: &mut Context<Self>) {
+        if let Some(previous) = self.annotation_history.pop() {
+            self.annotations = previous;
+            self.selected_annotation = None;
+            self.status = format!("已撤销 · 当前 {} 个标注", self.annotations.len());
+            cx.notify();
+        }
+    }
+
+    fn clear_annotations(&mut self, _: &ClickEvent, _: &mut Window, cx: &mut Context<Self>) {
+        if self.annotations.is_empty() {
+            return;
+        }
+        self.record_annotation_undo();
+        self.annotations.clear();
+        self.selected_annotation = None;
+        self.status = "已清空所有标注，可以撤销恢复。".into();
+        cx.notify();
+    }
+
+    fn delete_selected_annotation(
+        &mut self,
+        _: &ClickEvent,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(selected) = self.selected_annotation else {
+            return;
+        };
+        let Some(index) = self.annotations.iter().position(|annotation| annotation.id == selected)
+        else {
+            self.selected_annotation = None;
+            return;
+        };
+        self.record_annotation_undo();
+        self.annotations.remove(index);
+        self.selected_annotation = None;
+        self.status = format!("已删除标注 · 剩余 {} 个", self.annotations.len());
+        cx.notify();
     }
 
     fn refresh_monitors(&mut self, _: &ClickEvent, _: &mut Window, cx: &mut Context<Self>) {
@@ -174,6 +319,12 @@ impl DreamScreenshotApp {
                 self.drag_current = None;
                 self.selection = None;
                 self.clear_ocr_result();
+                self.annotation_start = None;
+                self.annotation_current = None;
+                self.annotation_freehand_points.clear();
+                self.annotations.clear();
+                self.annotation_history.clear();
+                self.selected_annotation = None;
                 self.canvas_size = None;
             }
             Err(error) => {
@@ -206,8 +357,74 @@ impl DreamScreenshotApp {
             f64::from(bounds.size.height),
         ));
 
-        // Prefer a word hit over starting a drag selection. This makes OCR
-        // boxes directly selectable without interfering with normal drags.
+        let Some(image_point) = image_point_at(
+            event.position,
+            bounds,
+            document.width(),
+            document.height(),
+            false,
+        ) else {
+            return;
+        };
+
+        match self.annotation_tool {
+            AnnotationTool::Rectangle | AnnotationTool::Arrow | AnnotationTool::Freehand => {
+                self.annotation_start = Some(image_point);
+                self.annotation_current = Some(image_point);
+                self.annotation_freehand_points.clear();
+                if self.annotation_tool == AnnotationTool::Freehand {
+                    self.annotation_freehand_points.push(AnnotationPoint {
+                        x: image_point.x as f32,
+                        y: image_point.y as f32,
+                    });
+                }
+                self.status = format!("正在绘制{}…", self.annotation_tool.label());
+                cx.notify();
+                return;
+            }
+            AnnotationTool::Text => {
+                let text = self
+                    .annotation_text_entry
+                    .as_ref()
+                    .map(|entry| entry.read(cx).value().trim().to_owned())
+                    .unwrap_or_default();
+                if text.is_empty() {
+                    self.status = "请先在文字输入框中填写标注内容。".into();
+                } else {
+                    let annotation = Annotation::new(
+                        AnnotationKind::Text {
+                            x: image_point.x as f32,
+                            y: image_point.y as f32,
+                            text,
+                            font_size: 24.0,
+                        },
+                        self.current_annotation_color(),
+                        self.annotation_stroke_width.max(2.0),
+                    );
+                    self.add_annotation(annotation);
+                }
+                cx.notify();
+                return;
+            }
+            AnnotationTool::Select => {}
+        }
+
+        // A click inside an existing annotation selects it before OCR boxes
+        // or an image-region drag can consume the pointer event.
+        if let Some(annotation) = self
+            .annotations
+            .iter()
+            .rev()
+            .find(|annotation| annotation_hit_test(annotation, image_point))
+        {
+            self.selected_annotation = Some(annotation.id);
+            self.status = "已选中标注，可以删除或撤销。".into();
+            cx.notify();
+            return;
+        }
+        self.selected_annotation = None;
+
+        // Prefer an OCR word hit over starting a drag selection.
         let local_point = ImagePoint {
             x: f64::from(event.position.x - bounds.origin.x),
             y: f64::from(event.position.y - bounds.origin.y),
@@ -272,13 +489,41 @@ impl DreamScreenshotApp {
             f64::from(bounds.size.width),
             f64::from(bounds.size.height),
         ));
-        if self.drag_start.is_none() {
-            return;
-        }
-
         let Some(document) = self.active_document.as_ref() else {
             return;
         };
+
+        if self.annotation_start.is_some() {
+            if let Some(point) = image_point_at(
+                event.position,
+                bounds,
+                document.width(),
+                document.height(),
+                true,
+            ) {
+                self.annotation_current = Some(point);
+                if self.annotation_tool == AnnotationTool::Freehand {
+                    let next = AnnotationPoint {
+                        x: point.x as f32,
+                        y: point.y as f32,
+                    };
+                    let append = self.annotation_freehand_points.last().is_none_or(|last| {
+                        let dx = next.x - last.x;
+                        let dy = next.y - last.y;
+                        dx * dx + dy * dy >= 2.25
+                    });
+                    if append {
+                        self.annotation_freehand_points.push(next);
+                    }
+                }
+                cx.notify();
+            }
+            return;
+        }
+
+        if self.drag_start.is_none() {
+            return;
+        }
 
         if let Some(point) = image_point_at(
             event.position,
@@ -303,6 +548,70 @@ impl DreamScreenshotApp {
             return;
         }
 
+        let bounds = hitbox.bounds;
+        if let Some(start) = self.annotation_start.take() {
+            let Some(document) = self.active_document.as_ref() else {
+                self.annotation_current = None;
+                self.annotation_freehand_points.clear();
+                return;
+            };
+            let end = image_point_at(
+                event.position,
+                bounds,
+                document.width(),
+                document.height(),
+                true,
+            )
+            .or(self.annotation_current);
+            self.annotation_current = None;
+
+            let color = self.current_annotation_color().to_owned();
+            let stroke_width = self.annotation_stroke_width.max(2.0);
+            let annotation_kind = match (self.annotation_tool, end) {
+                (AnnotationTool::Rectangle, Some(end)) => {
+                    let left = start.x.min(end.x);
+                    let top = start.y.min(end.y);
+                    let width = (start.x - end.x).abs();
+                    let height = (start.y - end.y).abs();
+                    (width >= 1.0 && height >= 1.0).then_some(AnnotationKind::Rectangle {
+                        x: left as f32,
+                        y: top as f32,
+                        width: width as f32,
+                        height: height as f32,
+                    })
+                }
+                (AnnotationTool::Arrow, Some(end)) => {
+                    let distance = ((start.x - end.x).powi(2) + (start.y - end.y).powi(2)).sqrt();
+                    (distance >= 2.0).then_some(AnnotationKind::Arrow {
+                        from_x: start.x as f32,
+                        from_y: start.y as f32,
+                        to_x: end.x as f32,
+                        to_y: end.y as f32,
+                    })
+                }
+                (AnnotationTool::Freehand, Some(end)) => {
+                    self.annotation_freehand_points.push(AnnotationPoint {
+                        x: end.x as f32,
+                        y: end.y as f32,
+                    });
+                    (self.annotation_freehand_points.len() >= 2).then_some(
+                        AnnotationKind::Freehand {
+                            points: self.annotation_freehand_points.clone(),
+                        },
+                    )
+                }
+                _ => None,
+            };
+            self.annotation_freehand_points.clear();
+            if let Some(kind) = annotation_kind {
+                self.add_annotation(Annotation::new(kind, color, stroke_width));
+            } else {
+                self.status = "标注范围太小，未创建标注。".into();
+            }
+            cx.notify();
+            return;
+        }
+
         let Some(start) = self.drag_start.take() else {
             return;
         };
@@ -310,8 +619,6 @@ impl DreamScreenshotApp {
             self.drag_current = None;
             return;
         };
-
-        let bounds = hitbox.bounds;
         self.canvas_size = Some((
             f64::from(bounds.size.width),
             f64::from(bounds.size.height),
