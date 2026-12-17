@@ -1710,13 +1710,13 @@ impl Render for DreamScreenshotApp {
             .flex_col()
             .size_full()
             .key_context("DreamScreenshot")
-            .on_action(cx.listener(|this, _: &image_actions::CopyImage, _window, cx| {
+            .on_action(cx.listener(|this, _: &CopyImage, _window, cx| {
                 this.copy_current_image(cx);
             }))
-            .on_action(cx.listener(|this, _: &image_actions::SaveImage, _window, cx| {
+            .on_action(cx.listener(|this, _: &SaveImage, _window, cx| {
                 this.save_current_image(cx);
             }))
-            .on_action(cx.listener(|this, _: &image_actions::PinImage, _window, cx| {
+            .on_action(cx.listener(|this, _: &PinImage, _window, cx| {
                 this.pin_current_image(cx);
             }))
             .bg(rgb(0x17191f))
