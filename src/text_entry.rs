@@ -1,9 +1,9 @@
 use std::ops::Range;
 
 use gpui::{
-    div, fill, point, px, relative, rgb, App, Bounds, ClipboardItem, Context,
+    div, fill, point, px, relative, rgb, hsla, App, Bounds, ClipboardItem, Context,
     Element, ElementInputHandler, Entity, EntityInputHandler, FocusHandle, Focusable,
-    GlobalElementId, IntoElement, LayoutId, PaintQuad, Pixels, ShapedLine, SharedString,
+    GlobalElementId, IntoElement, LayoutId, PaintQuad, Pixels, ShapedText, SharedString,
     Style, TextAlign, TextRun, UTF16Selection, Window, prelude::*,
 };
 
@@ -15,9 +15,6 @@ pub mod key_actions {
         [Backspace, Delete, Left, Right, SelectLeft, SelectRight, SelectAll, Paste, Copy, Cut]
     );
 
-    pub use annotation_text_entry::{
-        Backspace, Copy, Cut, Delete, Left, Paste, Right, SelectAll, SelectLeft, SelectRight,
-    };
 }
 
 pub struct AnnotationTextEntry {
@@ -26,7 +23,7 @@ pub struct AnnotationTextEntry {
     selected_range: Range<usize>,
     selection_reversed: bool,
     marked_range: Option<Range<usize>>,
-    last_layout: Option<ShapedLine>,
+    last_layout: Option<ShapedText>,
     last_bounds: Option<Bounds<Pixels>>,
     is_selecting: bool,
 }
@@ -259,7 +256,7 @@ impl AnnotationTextEntry {
         cx: &mut Context<Self>,
     ) {
         window.focus(&self.focus_handle, cx);
-        let offset = self.index_for_mouse_position(event.position);
+        let offset = self.index_for_mouse_position(event.position, window);
         self.is_selecting = true;
         if event.modifiers.shift {
             self.select_to(offset, cx);
@@ -275,16 +272,20 @@ impl AnnotationTextEntry {
     fn on_mouse_move(
         &mut self,
         event: &gpui::MouseMoveEvent,
-        _: &mut Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         if self.is_selecting {
-            let offset = self.index_for_mouse_position(event.position);
+            let offset = self.index_for_mouse_position(event.position, window);
             self.select_to(offset, cx);
         }
     }
 
-    fn index_for_mouse_position(&self, position: gpui::Point<Pixels>) -> usize {
+    fn index_for_mouse_position(
+        &self,
+        position: gpui::Point<Pixels>,
+        window: &Window,
+    ) -> usize {
         let (Some(bounds), Some(line)) = (&self.last_bounds, &self.last_layout) else {
             return self.value.len();
         };
@@ -294,7 +295,9 @@ impl AnnotationTextEntry {
         if position.y > bounds.bottom() {
             return self.value.len();
         }
-        line.closest_index_for_x(position.x - bounds.left())
+        let local = point(position.x - bounds.left(), position.y - bounds.top());
+        line.closest_byte_index_for_pixel_point(local, window.line_height())
+            .unwrap_or_else(|edge| edge)
     }
 }
 
@@ -379,20 +382,18 @@ impl EntityInputHandler for AnnotationTextEntry {
         &mut self,
         range_utf16: Range<usize>,
         bounds: Bounds<Pixels>,
-        _: &mut Window,
+        window: &mut Window,
         _: &mut Context<Self>,
     ) -> Option<Bounds<Pixels>> {
         let line = self.last_layout.as_ref()?;
         let range = self.range_from_utf16(&range_utf16);
-        Some(Bounds::from_corners(
-            point(
-                bounds.left() + line.x_for_index(range.start),
-                bounds.top(),
-            ),
-            point(
-                bounds.left() + line.x_for_index(range.end),
-                bounds.bottom(),
-            ),
+        let start = line.visual_position_for_byte_index(range.start, window.line_height())?;
+        let end = line.visual_position_for_byte_index(range.end, window.line_height())?;
+        let left = start.x.min(end.x);
+        let right = start.x.max(end.x);
+        Some(Bounds::new(
+            point(bounds.left() + left, bounds.top() + start.y),
+            gpui::size(right - left, window.line_height()),
         ))
     }
 
@@ -418,12 +419,15 @@ impl EntityInputHandler for AnnotationTextEntry {
     fn character_index_for_point(
         &mut self,
         position: gpui::Point<Pixels>,
-        _: &mut Window,
+        window: &mut Window,
         _: &mut Context<Self>,
     ) -> Option<usize> {
         let bounds = self.last_bounds?;
         let line = self.last_layout.as_ref()?;
-        let offset = line.closest_index_for_x(position.x - bounds.left());
+        let local = point(position.x - bounds.left(), position.y - bounds.top());
+        let offset = line
+            .closest_byte_index_for_pixel_point(local, window.line_height())
+            .unwrap_or_else(|edge| edge);
         Some(self.offset_to_utf16(offset))
     }
 }
@@ -439,7 +443,7 @@ struct TextElement {
 }
 
 struct TextPrepaint {
-    line: Option<ShapedLine>,
+    line: Option<ShapedText>,
     cursor: Option<PaintQuad>,
     selection: Option<PaintQuad>,
 }
@@ -500,33 +504,52 @@ impl Element for TextElement {
         let run = TextRun {
             len: display_text.len(),
             font: text_style.font(),
-            color: if empty { rgb(0x778190).into() } else { text_style.color },
-            background_color: None,
-            underline: None,
-            strikethrough: None,
+            color: if empty { hsla(0.0, 0.0, 0.52, 1.0) } else { text_style.color },
+            ..Default::default()
         };
         let font_size = text_style.font_size.to_pixels(window.rem_size());
+        let line_height = window.line_height();
         let line = window
             .text_system()
-            .shape_line(display_text, font_size, &[run], None);
-        let cursor_x = line.x_for_index(cursor_offset);
+            .shape_text(
+                display_text,
+                font_size,
+                &[run],
+                Some(bounds.size.width),
+                Some(1),
+            )
+            .expect("failed to shape annotation text input");
+        let cursor_position = line
+            .visual_position_for_byte_index(cursor_offset, line_height)
+            .unwrap_or(point(px(0.), px(0.)));
         let (selection, cursor) = if selected_range.is_empty() {
             (
                 None,
                 Some(fill(
                     Bounds::new(
-                        point(bounds.left() + cursor_x, bounds.top()),
-                        gpui::size(px(1.5), bounds.bottom() - bounds.top()),
+                        point(
+                            bounds.left() + cursor_position.x,
+                            bounds.top() + cursor_position.y,
+                        ),
+                        gpui::size(px(1.5), line_height),
                     ),
                     rgb(0x55d6be),
                 )),
             )
         } else {
+            let start = line
+                .visual_position_for_byte_index(selected_range.start, line_height)
+                .unwrap_or(point(px(0.), px(0.)));
+            let end = line
+                .visual_position_for_byte_index(selected_range.end, line_height)
+                .unwrap_or(start);
+            let left = start.x.min(end.x);
+            let right = start.x.max(end.x);
             (
                 Some(fill(
-                    Bounds::from_corners(
-                        point(bounds.left() + line.x_for_index(selected_range.start), bounds.top()),
-                        point(bounds.left() + line.x_for_index(selected_range.end), bounds.bottom()),
+                    Bounds::new(
+                        point(bounds.left() + left, bounds.top() + start.y),
+                        gpui::size(right - left, line_height),
                     ),
                     gpui::rgba(0x3355d6be),
                 )),
