@@ -129,6 +129,24 @@ impl DreamScreenshotApp {
         _: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if tool == AnnotationTool::Text {
+            let selected_text = self.selected_annotation.and_then(|id| {
+                self.annotations.iter().find_map(|annotation| {
+                    if annotation.id != id {
+                        return None;
+                    }
+                    match &annotation.kind {
+                        AnnotationKind::Text { text, .. } => Some(text.clone()),
+                        _ => None,
+                    }
+                })
+            });
+            if let (Some(text), Some(entry)) =
+                (selected_text, self.annotation_text_entry.as_ref())
+            {
+                entry.update(cx, |entry, cx| entry.set_value(text, cx));
+            }
+        }
         self.annotation_tool = tool;
         self.annotation_start = None;
         self.annotation_current = None;
@@ -185,6 +203,46 @@ impl DreamScreenshotApp {
                 self.status = format!("已更新所选标注线宽为 {width:.0}px。");
             }
         }
+        cx.notify();
+    }
+
+    fn update_selected_text_annotation(
+        &mut self,
+        _: &ClickEvent,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(selected) = self.selected_annotation else {
+            return;
+        };
+        let text = self
+            .annotation_text_entry
+            .as_ref()
+            .map(|entry| entry.read(cx).value().trim().to_owned())
+            .unwrap_or_default();
+        if text.is_empty() {
+            self.status = "文字内容不能为空。".into();
+            cx.notify();
+            return;
+        }
+        let Some(index) = self.annotations.iter().position(|item| item.id == selected) else {
+            return;
+        };
+        let is_text = matches!(self.annotations[index].kind, AnnotationKind::Text { .. });
+        if !is_text {
+            return;
+        }
+        let same_text = matches!(
+            &self.annotations[index].kind,
+            AnnotationKind::Text { text: current, .. } if current == &text
+        );
+        if !same_text {
+            self.record_annotation_undo();
+            if let AnnotationKind::Text { text: current, .. } = &mut self.annotations[index].kind {
+                *current = text;
+            }
+        }
+        self.status = "已更新所选文字标注。".into();
         cx.notify();
     }
 
@@ -437,6 +495,24 @@ impl DreamScreenshotApp {
                     .unwrap_or_default();
                 if text.is_empty() {
                     self.status = "请先在文字输入框中填写标注内容。".into();
+                } else if let Some(index) = self.selected_annotation.and_then(|selected| {
+                    self.annotations.iter().position(|annotation| annotation.id == selected)
+                }).filter(|index| {
+                    matches!(self.annotations[*index].kind, AnnotationKind::Text { .. })
+                }) {
+                    let same_text = matches!(
+                        &self.annotations[index].kind,
+                        AnnotationKind::Text { text: current, .. } if current == &text
+                    );
+                    if !same_text {
+                        self.record_annotation_undo();
+                        if let AnnotationKind::Text { text: current, .. } =
+                            &mut self.annotations[index].kind
+                        {
+                            *current = text;
+                        }
+                    }
+                    self.status = "已更新所选文字标注。".into();
                 } else {
                     let annotation = Annotation::new(
                         AnnotationKind::Text {
@@ -934,6 +1010,12 @@ fn image_point_at(
 }
 
 
+fn estimated_text_width(text: &str, font_size: f32) -> f32 {
+    text.chars()
+        .map(|character| if character.is_ascii() { font_size * 0.65 } else { font_size })
+        .sum()
+}
+
 fn annotation_bounds(annotation: &Annotation) -> (f32, f32, f32, f32) {
     match &annotation.kind {
         AnnotationKind::Rectangle { x, y, width, height } => {
@@ -946,9 +1028,7 @@ fn annotation_bounds(annotation: &Annotation) -> (f32, f32, f32, f32) {
             from_y.max(*to_y),
         ),
         AnnotationKind::Text { x, y, text, font_size } => {
-            let width = text.chars().map(|character| {
-                if character.is_ascii() { *font_size * 0.65 } else { *font_size }
-            }).sum::<f32>();
+            let width = estimated_text_width(text, *font_size);
             (*x, *y, *x + width, *y + *font_size * 1.5)
         }
         AnnotationKind::Freehand { points } => {
@@ -1200,9 +1280,7 @@ fn paint_annotations(
                     cx,
                 );
                 if is_selected {
-                    let width = px(
-                        (text.chars().count() as f32 * f32::from(font_size) * 0.85).max(8.0),
-                    );
+                    let width = px(estimated_text_width(text, f32::from(font_size)).max(8.0));
                     let height = text_height;
                     let mut highlight = PathBuilder::stroke(px(1.0));
                     highlight.move_to(origin);
@@ -1275,7 +1353,7 @@ fn annotation_hit_test(annotation: &Annotation, point: ImagePoint) -> bool {
             let left = f64::from(*x) - tolerance;
             let top = f64::from(*y) - tolerance;
             let right = f64::from(*x)
-                + text.chars().count() as f64 * f64::from(*font_size) * 0.75
+                + f64::from(estimated_text_width(text, *font_size))
                 + tolerance;
             let bottom = f64::from(*y) + f64::from(*font_size) * 1.5 + tolerance;
             point.x >= left && point.x <= right && point.y >= top && point.y <= bottom
@@ -1681,7 +1759,25 @@ impl Render for DreamScreenshotApp {
                                     div()
                                         .text_color(rgb(0x7f8999))
                                         .text_size(px(12.))
-                                        .child("编辑后点击图片放置文字"),
+                                        .child("编辑后点击图片放置文字；选中文本标注时会更新它"),
+                                )
+                                .when(
+                                    self.selected_annotation.and_then(|id| {
+                                        self.annotations.iter().find(|annotation| annotation.id == id)
+                                    }).is_some_and(|annotation| {
+                                        matches!(annotation.kind, AnnotationKind::Text { .. })
+                                    }),
+                                    |row| row.child(
+                                        div()
+                                            .id("update-selected-text-annotation")
+                                            .px(px(11.))
+                                            .py(px(7.))
+                                            .rounded(px(7.))
+                                            .bg(rgb(0x354b70))
+                                            .cursor_pointer()
+                                            .on_click(cx.listener(Self::update_selected_text_annotation))
+                                            .child("更新所选文字"),
+                                    ),
                                 ),
                         )
                     })
