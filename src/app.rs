@@ -141,10 +141,12 @@ impl DreamScreenshotApp {
                     }
                 })
             });
-            if let (Some(text), Some(entry)) =
-                (selected_text, self.annotation_text_entry.as_ref())
-            {
-                entry.update(cx, |entry, cx| entry.set_value(text, cx));
+            if let Some(entry) = self.annotation_text_entry.as_ref() {
+                if let Some(text) = selected_text {
+                    entry.update(cx, |entry, cx| entry.set_value(text, cx));
+                } else if self.selected_annotation.is_some() {
+                    entry.update(cx, |entry, cx| entry.set_value("", cx));
+                }
             }
         }
         self.annotation_tool = tool;
