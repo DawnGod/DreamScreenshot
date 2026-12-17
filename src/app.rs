@@ -7,6 +7,7 @@ use std::path::PathBuf;
 
 use crate::{
     capture,
+    capture::MonitorInfo,
     image_document::{ImageDocument, ImageOrigin},
     selection::{ImageViewport, Point as ImagePoint, Rect, SelectionRect},
 };
@@ -14,6 +15,8 @@ use crate::{
 #[derive(Default)]
 pub struct DreamScreenshotApp {
     selected_tab: usize,
+    monitors: Vec<MonitorInfo>,
+    selected_monitor: Option<usize>,
     active_document: Option<ImageDocument>,
     status: String,
     drag_start: Option<ImagePoint>,
@@ -23,6 +26,79 @@ pub struct DreamScreenshotApp {
 }
 
 impl DreamScreenshotApp {
+    fn refresh_monitors(&mut self, _: &ClickEvent, _: &mut Window, cx: &mut Context<Self>) {
+        self.status = "正在枚举显示器…".into();
+        cx.notify();
+
+        cx.spawn(async move |this, cx| {
+            let result = cx.background_spawn(async move { capture::list_monitors() }).await;
+            let _ = this.update(cx, |this, cx| {
+                match result {
+                    Ok(monitors) => {
+                        let previous = this.selected_monitor;
+                        this.selected_monitor = previous
+                            .filter(|index| monitors.iter().any(|monitor| monitor.index == *index))
+                            .or_else(|| monitors.iter().find(|monitor| monitor.is_primary).map(|monitor| monitor.index))
+                            .or_else(|| monitors.first().map(|monitor| monitor.index));
+                        this.status = if monitors.is_empty() {
+                            "没有检测到显示器。".into()
+                        } else {
+                            format!("已检测到 {} 台显示器。", monitors.len())
+                        };
+                        this.monitors = monitors;
+                    }
+                    Err(error) => {
+                        this.status = format!("枚举显示器失败：{error:#}");
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    fn select_monitor(
+        &mut self,
+        index: usize,
+        _: &ClickEvent,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.monitors.iter().any(|monitor| monitor.index == index) {
+            self.selected_monitor = Some(index);
+            cx.notify();
+        }
+    }
+
+    fn capture_selected_monitor(
+        &mut self,
+        _: &ClickEvent,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(index) = self.selected_monitor else {
+            self.status = "请先刷新并选择显示器。".into();
+            cx.notify();
+            return;
+        };
+
+        self.status = "正在捕获所选显示器…".into();
+        cx.notify();
+
+        cx.spawn(async move |this, cx| {
+            let result = cx.background_spawn(async move {
+                let captured = capture::capture_monitor(index)?;
+                ImageDocument::from_capture(captured.image, captured.info.name)
+            }).await;
+
+            let _ = this.update(cx, |this, cx| {
+                this.set_document_result(result, "显示器截图完成");
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
     fn capture_screen(&mut self, _: &ClickEvent, _: &mut Window, cx: &mut Context<Self>) {
         self.status = "正在捕获主显示器…".into();
         cx.notify();
@@ -419,6 +495,30 @@ impl Render for DreamScreenshotApp {
                             )
                             .child(
                                 div()
+                                    .id("refresh-monitors")
+                                    .px(px(14.))
+                                    .py(px(9.))
+                                    .rounded(px(8.))
+                                    .bg(rgb(0x303640))
+                                    .text_color(rgb(0xffffff))
+                                    .cursor_pointer()
+                                    .on_click(cx.listener(Self::refresh_monitors))
+                                    .child("刷新显示器"),
+                            )
+                            .child(
+                                div()
+                                    .id("capture-selected-display")
+                                    .px(px(14.))
+                                    .py(px(9.))
+                                    .rounded(px(8.))
+                                    .bg(rgb(0x354b70))
+                                    .text_color(rgb(0xffffff))
+                                    .cursor_pointer()
+                                    .on_click(cx.listener(Self::capture_selected_monitor))
+                                    .child("截取所选显示器"),
+                            )
+                            .child(
+                                div()
                                     .id("import-image")
                                     .px(px(14.))
                                     .py(px(9.))
@@ -455,6 +555,43 @@ impl Render for DreamScreenshotApp {
                                         .child("取消选区"),
                                 )
                             }),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .flex_wrap()
+                            .gap(px(8.))
+                            .children(self.monitors.iter().map(|monitor| {
+                                let index = monitor.index;
+                                let label = format!(
+                                    "{} · {} × {}{}",
+                                    monitor.name,
+                                    monitor.width,
+                                    monitor.height,
+                                    if monitor.is_primary { " · 主显示器" } else { "" }
+                                );
+                                div()
+                                    .id(("monitor-choice", index))
+                                    .px(px(10.))
+                                    .py(px(7.))
+                                    .rounded(px(7.))
+                                    .bg(if self.selected_monitor == Some(index) {
+                                        rgb(0x276749)
+                                    } else {
+                                        rgb(0x292e38)
+                                    })
+                                    .border_1()
+                                    .border_color(if self.selected_monitor == Some(index) {
+                                        rgb(0x55d6be)
+                                    } else {
+                                        rgb(0x3a414d)
+                                    })
+                                    .cursor_pointer()
+                                    .on_click(cx.listener(move |this, event, window, cx| {
+                                        this.select_monitor(index, event, window, cx);
+                                    }))
+                                    .child(label)
+                            })),
                     )
                     .child(
                         div()
