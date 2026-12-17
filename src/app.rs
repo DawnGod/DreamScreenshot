@@ -831,6 +831,342 @@ fn image_point_at(
     viewport.to_image_point(local)
 }
 
+
+fn annotation_color(color: &str) -> u32 {
+    let color = color.trim().trim_start_matches('#');
+    u32::from_str_radix(color, 16).unwrap_or(0xff595e) & 0x00ff_ffff
+}
+
+fn image_to_ui_point(
+    viewport: ImageViewport,
+    bounds: Bounds<Pixels>,
+    x: f32,
+    y: f32,
+) -> UiPoint<Pixels> {
+    point(
+        bounds.origin.x + px((viewport.content.x + f64::from(x) * viewport.scale) as f32),
+        bounds.origin.y + px((viewport.content.y + f64::from(y) * viewport.scale) as f32),
+    )
+}
+
+fn paint_annotations(
+    bounds: Bounds<Pixels>,
+    viewport: Option<ImageViewport>,
+    annotations: &[Annotation],
+    selected: Option<Uuid>,
+    window: &mut Window,
+    cx: &mut gpui::App,
+) {
+    let Some(viewport) = viewport else {
+        return;
+    };
+
+    for annotation in annotations {
+        let is_selected = selected == Some(annotation.id);
+        let color = if is_selected {
+            0xf6c85f
+        } else {
+            annotation_color(&annotation.color)
+        };
+        let stroke_width = px(
+            (annotation.stroke_width.max(1.0) * viewport.scale as f32).max(1.0),
+        );
+
+        match &annotation.kind {
+            AnnotationKind::Rectangle {
+                x,
+                y,
+                width,
+                height,
+            } => {
+                if *width <= 0.0 || *height <= 0.0 {
+                    continue;
+                }
+                let left = *x;
+                let top = *y;
+                let right = x + width;
+                let bottom = y + height;
+                let mut path = PathBuilder::stroke(stroke_width);
+                path.move_to(image_to_ui_point(viewport, bounds, left, top));
+                path.line_to(image_to_ui_point(viewport, bounds, right, top));
+                path.line_to(image_to_ui_point(viewport, bounds, right, bottom));
+                path.line_to(image_to_ui_point(viewport, bounds, left, bottom));
+                path.close();
+                if let Ok(path) = path.build() {
+                    window.paint_path(path, rgb(color));
+                }
+            }
+            AnnotationKind::Arrow {
+                from_x,
+                from_y,
+                to_x,
+                to_y,
+            } => {
+                let from = image_to_ui_point(viewport, bounds, *from_x, *from_y);
+                let to = image_to_ui_point(viewport, bounds, *to_x, *to_y);
+                let dx = f32::from(to.x - from.x);
+                let dy = f32::from(to.y - from.y);
+                let length = (dx * dx + dy * dy).sqrt();
+                if length < 1.0 {
+                    continue;
+                }
+
+                let ux = dx / length;
+                let uy = dy / length;
+                let head_length = (10.0 + f32::from(stroke_width) * 2.0).clamp(8.0, 22.0);
+                let head_angle = 0.48_f32;
+                let cos = head_angle.cos();
+                let sin = head_angle.sin();
+                let left_x = -ux * cos - (-uy) * sin;
+                let left_y = -uy * cos + (-ux) * sin;
+                let right_x = -ux * cos + (-uy) * sin;
+                let right_y = -uy * cos - (-ux) * sin;
+
+                let mut path = PathBuilder::stroke(stroke_width);
+                path.move_to(from);
+                path.line_to(to);
+                path.move_to(to);
+                path.line_to(point(
+                    to.x - px(left_x * head_length),
+                    to.y - px(left_y * head_length),
+                ));
+                path.move_to(to);
+                path.line_to(point(
+                    to.x - px(right_x * head_length),
+                    to.y - px(right_y * head_length),
+                ));
+                if let Ok(path) = path.build() {
+                    window.paint_path(path, rgb(color));
+                }
+            }
+            AnnotationKind::Freehand { points } => {
+                if points.len() < 2 {
+                    continue;
+                }
+                let mut path = PathBuilder::stroke(stroke_width);
+                path.move_to(image_to_ui_point(
+                    viewport,
+                    bounds,
+                    points[0].x,
+                    points[0].y,
+                ));
+                for item in points.iter().skip(1) {
+                    path.line_to(image_to_ui_point(
+                        viewport,
+                        bounds,
+                        item.x,
+                        item.y,
+                    ));
+                }
+                if let Ok(path) = path.build() {
+                    window.paint_path(path, rgb(color));
+                }
+            }
+            AnnotationKind::Text {
+                x,
+                y,
+                text,
+                font_size,
+            } => {
+                if text.is_empty() {
+                    continue;
+                }
+                let origin = image_to_ui_point(viewport, bounds, *x, *y);
+                let font_size = px((font_size * viewport.scale as f32).clamp(8.0, 96.0));
+                let text_style = window.text_style();
+                let run = TextRun {
+                    len: text.len(),
+                    font: text_style.font(),
+                    color: rgb(color).into(),
+                    background_color: None,
+                    underline: None,
+                    strikethrough: None,
+                };
+                let line = window
+                    .text_system()
+                    .shape_line(text.clone().into(), font_size, &[run], None);
+                let _ = line.paint(
+                    origin,
+                    window.line_height(),
+                    TextAlign::Left,
+                    None,
+                    window,
+                    cx,
+                );
+                if is_selected {
+                    let width = px(
+                        (text.chars().count() as f32 * f32::from(font_size) * 0.75).max(8.0),
+                    );
+                    let height = window.line_height();
+                    let mut highlight = PathBuilder::stroke(px(1.0));
+                    highlight.move_to(origin);
+                    highlight.line_to(point(origin.x + width, origin.y));
+                    highlight.line_to(point(origin.x + width, origin.y + height));
+                    highlight.line_to(point(origin.x, origin.y + height));
+                    highlight.close();
+                    if let Ok(path) = highlight.build() {
+                        window.paint_path(path, rgb(0xf6c85f));
+                    }
+                }
+            }
+        }
+    }
+}
+
+fn point_segment_distance(point: ImagePoint, a: ImagePoint, b: ImagePoint) -> f64 {
+    let dx = b.x - a.x;
+    let dy = b.y - a.y;
+    let length_squared = dx * dx + dy * dy;
+    if length_squared <= f64::EPSILON {
+        return ((point.x - a.x).powi(2) + (point.y - a.y).powi(2)).sqrt();
+    }
+    let t = (((point.x - a.x) * dx + (point.y - a.y) * dy) / length_squared)
+        .clamp(0.0, 1.0);
+    let closest_x = a.x + t * dx;
+    let closest_y = a.y + t * dy;
+    ((point.x - closest_x).powi(2) + (point.y - closest_y).powi(2)).sqrt()
+}
+
+fn annotation_hit_test(annotation: &Annotation, point: ImagePoint) -> bool {
+    let tolerance = f64::from(annotation.stroke_width.max(2.0)) * 2.0 + 6.0;
+    match &annotation.kind {
+        AnnotationKind::Rectangle {
+            x,
+            y,
+            width,
+            height,
+        } => {
+            let left = f64::from(*x) - tolerance;
+            let top = f64::from(*y) - tolerance;
+            let right = f64::from(*x + *width) + tolerance;
+            let bottom = f64::from(*y + *height) + tolerance;
+            point.x >= left && point.x <= right && point.y >= top && point.y <= bottom
+        }
+        AnnotationKind::Arrow {
+            from_x,
+            from_y,
+            to_x,
+            to_y,
+        } => {
+            point_segment_distance(
+                point,
+                ImagePoint {
+                    x: f64::from(*from_x),
+                    y: f64::from(*from_y),
+                },
+                ImagePoint {
+                    x: f64::from(*to_x),
+                    y: f64::from(*to_y),
+                },
+            ) <= tolerance
+        }
+        AnnotationKind::Text {
+            x,
+            y,
+            text,
+            font_size,
+        } => {
+            let left = f64::from(*x) - tolerance;
+            let top = f64::from(*y) - tolerance;
+            let right = f64::from(*x)
+                + text.chars().count() as f64 * f64::from(*font_size) * 0.75
+                + tolerance;
+            let bottom = f64::from(*y) + f64::from(*font_size) * 1.5 + tolerance;
+            point.x >= left && point.x <= right && point.y >= top && point.y <= bottom
+        }
+        AnnotationKind::Freehand { points } => points.windows(2).any(|segment| {
+            point_segment_distance(
+                point,
+                ImagePoint {
+                    x: f64::from(segment[0].x),
+                    y: f64::from(segment[0].y),
+                },
+                ImagePoint {
+                    x: f64::from(segment[1].x),
+                    y: f64::from(segment[1].y),
+                },
+            ) <= tolerance
+        }),
+    }
+}
+
+#[cfg(test)]
+mod annotation_tests {
+    use super::*;
+
+    #[test]
+    fn annotation_hit_test_handles_rectangle_arrow_text_and_freehand() {
+        let rectangle = Annotation::new(
+            AnnotationKind::Rectangle {
+                x: 10.0,
+                y: 10.0,
+                width: 80.0,
+                height: 40.0,
+            },
+            "ff595e",
+            2.0,
+        );
+        assert!(annotation_hit_test(
+            &rectangle,
+            ImagePoint { x: 12.0, y: 12.0 }
+        ));
+        assert!(!annotation_hit_test(
+            &rectangle,
+            ImagePoint { x: 150.0, y: 150.0 }
+        ));
+
+        let arrow = Annotation::new(
+            AnnotationKind::Arrow {
+                from_x: 0.0,
+                from_y: 0.0,
+                to_x: 100.0,
+                to_y: 100.0,
+            },
+            "1982c4",
+            2.0,
+        );
+        assert!(annotation_hit_test(
+            &arrow,
+            ImagePoint { x: 50.0, y: 51.0 }
+        ));
+
+        let text = Annotation::new(
+            AnnotationKind::Text {
+                x: 20.0,
+                y: 20.0,
+                text: "标注".into(),
+                font_size: 24.0,
+            },
+            "ffffff",
+            2.0,
+        );
+        assert!(annotation_hit_test(
+            &text,
+            ImagePoint { x: 22.0, y: 22.0 }
+        ));
+
+        let freehand = Annotation::new(
+            AnnotationKind::Freehand {
+                points: vec![
+                    AnnotationPoint { x: 0.0, y: 0.0 },
+                    AnnotationPoint { x: 100.0, y: 0.0 },
+                    AnnotationPoint { x: 100.0, y: 100.0 },
+                ],
+            },
+            "8ac926",
+            2.0,
+        );
+        assert!(annotation_hit_test(
+            &freehand,
+            ImagePoint { x: 50.0, y: 2.0 }
+        ));
+        assert!(!annotation_hit_test(
+            &freehand,
+            ImagePoint { x: 50.0, y: 30.0 }
+        ));
+    }
+}
+
 impl Render for DreamScreenshotApp {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let tabs = ["截图与 OCR", "剪贴板历史", "设置"];
@@ -1419,33 +1755,33 @@ impl Render for DreamScreenshotApp {
                             }))
                             .when_some(image_dimensions, |container, (image_width, image_height)| {
                                 let annotations = annotations_to_paint.clone();
-                                canvas(
-                                    move |bounds, _window, _cx| {
-                                        ImageViewport::contain(
-                                            Rect {
-                                                x: 0.0,
-                                                y: 0.0,
-                                                width: f64::from(bounds.size.width),
-                                                height: f64::from(bounds.size.height),
-                                            },
-                                            image_width,
-                                            image_height,
-                                        )
-                                    },
-                                    move |bounds, viewport, window, cx| {
-                                        paint_annotations(
-                                            bounds,
-                                            viewport,
-                                            &annotations,
-                                            selected_annotation,
-                                            window,
-                                            cx,
-                                        );
-                                    },
+                                container.child(
+                                    canvas(
+                                        move |bounds, _window, _cx| {
+                                            ImageViewport::contain(
+                                                Rect {
+                                                    x: 0.0,
+                                                    y: 0.0,
+                                                    width: f64::from(bounds.size.width),
+                                                    height: f64::from(bounds.size.height),
+                                                },
+                                                image_width,
+                                                image_height,
+                                            )
+                                        },
+                                        move |bounds, viewport, window, cx| {
+                                            paint_annotations(
+                                                bounds,
+                                                viewport,
+                                                &annotations,
+                                                selected_annotation,
+                                                window,
+                                                cx,
+                                            );
+                                        },
+                                    )
+                                    .size_full(),
                                 )
-                                .size_full()
-                                .into_any_element()
-                                .pipe(|canvas| container.child(canvas))
                             })
                             .on_mouse_down_all({
                                 let view = cx.weak_entity();
