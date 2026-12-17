@@ -22,7 +22,30 @@ HTML, RTF, file-list clipboard flavors, OCR overlay rendering, annotation editin
 ## Requirements
 
 - Stable Rust
-- Tesseract installed and available on PATH, with language data such as `eng`, `chi_sim`, or `chi_tra`
+- Tesseract OCR engine
+- At least one Tesseract language data file, such as `eng`, `chi_sim`, or `chi_tra`
+
+### Windows OCR setup
+
+The application supports both a system-wide Tesseract installation and a portable app-local installation.
+
+1. Install Tesseract for Windows and make sure `tesseract.exe` can be launched from a terminal, or place it in one of these locations next to the application executable:
+   - `tesseract.exe`
+   - `tesseract/tesseract.exe`
+   - `resources/tesseract.exe`
+   - `resources/tesseract/tesseract.exe`
+2. Install the language data you need. For example, `eng.traineddata`, `chi_sim.traineddata`, and `chi_tra.traineddata`.
+3. For a custom installation, set `DREAMSCREENSHOT_TESSERACT_EXE` to the full path of `tesseract.exe`.
+4. For portable deployments, a sibling `tessdata` directory is detected and supplied to Tesseract through `TESSDATA_PREFIX`.
+
+The OCR service can query installed languages with `tesseract --list-langs`. If Tesseract cannot be started or a language is missing, the application reports the executable path or Tesseract's diagnostic output instead of only showing a generic process-launch error.
+
+Example PowerShell configuration:
+
+```powershell
+$env:DREAMSCREENSHOT_TESSERACT_EXE = "C:\Tools\Tesseract-OCR\tesseract.exe"
+cargo run
+```
 
 ## Run
 
