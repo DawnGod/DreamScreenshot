@@ -19,6 +19,7 @@ pub struct CaptureOverlay {
     drag_start: Option<Point>,
     drag_current: Option<Point>,
     selection: Option<SelectionRect>,
+    status: Option<String>,
 }
 
 impl CaptureOverlay {
@@ -28,6 +29,7 @@ impl CaptureOverlay {
             drag_start: None,
             drag_current: None,
             selection: None,
+            status: None,
         }
     }
 
@@ -59,21 +61,22 @@ impl CaptureOverlay {
             Ok((document.width(), document.height()))
         }) {
             Ok((width, height)) => {
-                log::info!("Copied selected screen region: {width} x {height}");
+                self.status = Some(format!("已复制 {width} × {height} px"));
                 self.close_overlay(window, cx);
             }
             Err(error) => {
-                log::error!("Could not copy selected screen region: {error:#}");
+                self.status = Some(format!("复制失败：{error:#}"));
                 cx.notify();
             }
         }
     }
 
-    fn save_selection(&mut self, _: &ClickEvent, window: &mut Window, cx: &mut Context<Self>) {
+    fn save_selection(&mut self, _: &ClickEvent, _window: &mut Window, cx: &mut Context<Self>) {
         let document = match self.selected_document() {
             Ok(document) => document,
             Err(error) => {
-                log::warn!("Cannot save capture selection: {error:#}");
+                self.status = Some(format!("无法保存：{error:#}"));
+                cx.notify();
                 return;
             }
         };
@@ -99,30 +102,30 @@ impl CaptureOverlay {
                 Err(_) => return,
             };
 
-            let _ = this.update(cx, |this, window, cx| {
-                match result {
-                    Ok(path) => {
-                        log::info!("Saved screen capture: {}", path.display());
-                        this.close_overlay(window, cx);
-                    }
-                    Err(error) => {
-                        log::error!("Failed to save screen capture: {error:#}");
-                        cx.notify();
-                    }
-                }
+            let _ = this.update(cx, |this, cx| {
+                this.status = Some(match result {
+                    Ok(path) => format!("已保存：{}", path.display()),
+                    Err(error) => format!("保存失败：{error:#}"),
+                });
+                cx.notify();
             });
         })
         .detach();
-        let _ = window;
     }
 
     fn pin_selection(&mut self, _: &ClickEvent, window: &mut Window, cx: &mut Context<Self>) {
         match self.selected_document() {
             Ok(document) => match pin_window::open(document, cx) {
                 Ok(()) => self.close_overlay(window, cx),
-                Err(error) => log::error!("Could not pin capture: {error:#}"),
+                Err(error) => {
+                    self.status = Some(format!("贴图失败：{error:#}"));
+                    cx.notify();
+                },
             },
-            Err(error) => log::warn!("Cannot pin capture selection: {error:#}"),
+            Err(error) => {
+                self.status = Some(format!("无法贴图：{error:#}"));
+                cx.notify();
+            },
         }
     }
 
@@ -361,7 +364,7 @@ impl Render for CaptureOverlay {
                                         div()
                                             .text_size(px(12.0))
                                             .text_color(rgb(0xaeb5c2))
-                                            .child("Enter 复制 · Esc 取消"),
+                                            .child(self.status.clone().unwrap_or_else(|| "Enter 复制 · Esc 取消".to_owned())),
                                     ),
                             )
                             .child(
