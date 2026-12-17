@@ -7,7 +7,7 @@ mod ocr;
 mod selection;
 mod storage;
 
-use gpui::{App, QuitMode, WindowOptions};
+use gpui::{App, AppContext, QuitMode, WindowOptions};
 use gpui_platform::application;
 
 fn main() {
