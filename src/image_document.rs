@@ -3,7 +3,8 @@
 use anyhow::{Context, Result};
 use chrono::{DateTime, Utc};
 use image::{DynamicImage, ImageFormat, ImageReader};
-use std::{io::Cursor, path::{Path, PathBuf}, sync::Arc};
+use std::{io::{Cursor, Write}, path::{Path, PathBuf}, sync::Arc};
+use tempfile::{Builder, NamedTempFile};
 use uuid::Uuid;
 
 use crate::selection::{PixelRect, SelectionRect};
@@ -12,6 +13,7 @@ use crate::selection::{PixelRect, SelectionRect};
 pub enum ImageOrigin {
     File { path: PathBuf },
     ScreenCapture { monitor_name: String, captured_at: DateTime<Utc> },
+    Derived { parent_id: Uuid },
 }
 
 #[derive(Clone)]
@@ -19,6 +21,8 @@ pub struct ImageDocument {
     pub id: Uuid,
     pub origin: ImageOrigin,
     image: Arc<DynamicImage>,
+    // Keeps generated preview files alive for as long as the document is used.
+    preview_file: Option<Arc<NamedTempFile>>,
 }
 
 impl ImageDocument {
@@ -34,23 +38,42 @@ impl ImageDocument {
         Ok(Self::new(image, ImageOrigin::File { path }))
     }
 
-    pub fn from_capture(image: DynamicImage, monitor_name: impl Into<String>) -> Self {
-        Self::new(
-            image,
-            ImageOrigin::ScreenCapture {
+    pub fn from_capture(image: DynamicImage, monitor_name: impl Into<String>) -> Result<Self> {
+        let preview_file = write_preview(&image)?;
+        Ok(Self {
+            id: Uuid::new_v4(),
+            origin: ImageOrigin::ScreenCapture {
                 monitor_name: monitor_name.into(),
                 captured_at: Utc::now(),
             },
-        )
+            image: Arc::new(image),
+            preview_file: Some(Arc::new(preview_file)),
+        })
     }
 
     fn new(image: DynamicImage, origin: ImageOrigin) -> Self {
-        Self { id: Uuid::new_v4(), origin, image: Arc::new(image) }
+        Self {
+            id: Uuid::new_v4(),
+            origin,
+            image: Arc::new(image),
+            preview_file: None,
+        }
     }
 
     pub fn width(&self) -> u32 { self.image.width() }
     pub fn height(&self) -> u32 { self.image.height() }
     pub fn image(&self) -> &DynamicImage { &self.image }
+
+    /// Returns a stable path suitable for GPUI's `img(path)` loader.
+    /// Generated paths are backed by a NamedTempFile owned by this document.
+    pub fn preview_path(&self) -> Option<&Path> {
+        match &self.origin {
+            ImageOrigin::File { path } => Some(path.as_path()),
+            ImageOrigin::ScreenCapture { .. } | ImageOrigin::Derived { .. } => {
+                self.preview_file.as_ref().map(|file| file.path())
+            }
+        }
+    }
 
     pub fn crop(&self, selection: SelectionRect) -> Result<Self> {
         let rect = selection.to_pixels(self.width(), self.height())
@@ -61,7 +84,13 @@ impl ImageDocument {
     pub fn crop_pixels(&self, rect: PixelRect) -> Result<Self> {
         validate_crop(rect, self.width(), self.height())?;
         let cropped = self.image.crop_imm(rect.x, rect.y, rect.width, rect.height);
-        Ok(Self::new(cropped, self.origin.clone()))
+        let preview_file = write_preview(&cropped)?;
+        Ok(Self {
+            id: Uuid::new_v4(),
+            origin: ImageOrigin::Derived { parent_id: self.id },
+            image: Arc::new(cropped),
+            preview_file: Some(Arc::new(preview_file)),
+        })
     }
 
     pub fn encode_png(&self) -> Result<Vec<u8>> {
@@ -70,6 +99,18 @@ impl ImageDocument {
             .context("encoding image document as PNG")?;
         Ok(bytes.into_inner())
     }
+}
+
+fn write_preview(image: &DynamicImage) -> Result<NamedTempFile> {
+    let mut file = Builder::new()
+        .prefix("dream-screenshot-")
+        .suffix(".png")
+        .tempfile()
+        .context("creating temporary image preview")?;
+    image.write_to(&mut file, ImageFormat::Png)
+        .context("writing temporary image preview")?;
+    file.flush().context("flushing temporary image preview")?;
+    Ok(file)
 }
 
 fn validate_crop(rect: PixelRect, image_width: u32, image_height: u32) -> Result<()> {
@@ -96,7 +137,7 @@ mod tests {
     }
 
     #[test]
-    fn crop_preserves_exact_requested_dimensions() {
+    fn crop_preserves_exact_requested_dimensions_and_has_preview() {
         let document = ImageDocument::new(
             DynamicImage::new_rgba8(20, 10),
             ImageOrigin::ScreenCapture { monitor_name: "test".into(), captured_at: Utc::now() },
@@ -105,6 +146,19 @@ mod tests {
             rect: Rect { x: 2.0, y: 3.0, width: 8.0, height: 4.0 },
         }).unwrap();
         assert_eq!((cropped.width(), cropped.height()), (8, 4));
+        assert!(cropped.preview_path().unwrap().exists());
+    }
+
+    #[test]
+    fn captured_document_has_a_stable_preview_file() {
+        let document = ImageDocument::from_capture(
+            DynamicImage::new_rgba8(12, 7),
+            "Primary",
+        ).unwrap();
+        let path = document.preview_path().unwrap();
+        assert!(path.exists());
+        let decoded = image::open(path).unwrap();
+        assert_eq!((decoded.width(), decoded.height()), (12, 7));
     }
 
     #[test]
