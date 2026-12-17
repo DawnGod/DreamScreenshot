@@ -918,7 +918,8 @@ impl Render for DreamScreenshotApp {
                                     .top(px(rect.y as f32))
                                     .w(px(rect.width as f32))
                                     .h(px(rect.height as f32))
-                                    .border(if selected { px(2.) } else { px(1.) })
+                                    .border_1()
+                                    .when(selected, |overlay| overlay.border_2())
                                     .border_color(if selected {
                                         rgb(0xf6c85f)
                                     } else {
