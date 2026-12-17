@@ -8,6 +8,21 @@
 pub struct Point {
     pub x: f64,
     pub y: f64,
+    #[test]
+    fn rejects_non_finite_coordinates() {
+        assert!(SelectionRect::from_points(
+            Point { x: f64::NAN, y: 0.0 },
+            Point { x: 10.0, y: 10.0 },
+            100,
+            100,
+        ).is_none());
+
+        let invalid = SelectionRect {
+            rect: Rect { x: 0.0, y: 0.0, width: f64::INFINITY, height: 10.0 },
+        };
+        assert!(invalid.to_pixels(100, 100).is_none());
+    }
+
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -41,7 +56,13 @@ impl SelectionRect {
     /// Coordinates are clamped to image bounds, so reverse-direction drags
     /// and drags ending outside the image behave predictably.
     pub fn from_points(start: Point, end: Point, image_width: u32, image_height: u32) -> Option<Self> {
-        if image_width == 0 || image_height == 0 {
+        if image_width == 0
+            || image_height == 0
+            || !start.x.is_finite()
+            || !start.y.is_finite()
+            || !end.x.is_finite()
+            || !end.y.is_finite()
+        {
             return None;
         }
 
@@ -69,7 +90,17 @@ impl SelectionRect {
     /// Converts a floating-point image selection into a safe integer crop.
     /// The right/bottom edges are rounded up to avoid losing covered pixels.
     pub fn to_pixels(self, image_width: u32, image_height: u32) -> Option<PixelRect> {
-        if image_width == 0 || image_height == 0 {
+        if image_width == 0
+            || image_height == 0
+            || !self.rect.x.is_finite()
+            || !self.rect.y.is_finite()
+            || !self.rect.width.is_finite()
+            || !self.rect.height.is_finite()
+            || self.rect.width <= 0.0
+            || self.rect.height <= 0.0
+            || !self.rect.right().is_finite()
+            || !self.rect.bottom().is_finite()
+        {
             return None;
         }
 
@@ -101,7 +132,15 @@ impl ImageViewport {
     /// Fits an image inside a layout rectangle using contain semantics.
     /// The returned content rect excludes letterbox/pillarbox padding.
     pub fn contain(bounds: Rect, image_width: u32, image_height: u32) -> Option<Self> {
-        if bounds.width <= 0.0 || bounds.height <= 0.0 || image_width == 0 || image_height == 0 {
+        if !bounds.x.is_finite()
+            || !bounds.y.is_finite()
+            || !bounds.width.is_finite()
+            || !bounds.height.is_finite()
+            || bounds.width <= 0.0
+            || bounds.height <= 0.0
+            || image_width == 0
+            || image_height == 0
+        {
             return None;
         }
 
@@ -131,7 +170,13 @@ impl ImageViewport {
     pub fn to_image_point(self, point: Point) -> Option<Point> {
         let right = self.content.right();
         let bottom = self.content.bottom();
-        if point.x < self.content.x || point.y < self.content.y || point.x > right || point.y > bottom {
+        if !point.x.is_finite()
+            || !point.y.is_finite()
+            || point.x < self.content.x
+            || point.y < self.content.y
+            || point.x > right
+            || point.y > bottom
+        {
             return None;
         }
 
