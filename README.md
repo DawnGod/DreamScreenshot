@@ -4,14 +4,19 @@ Rust + GPUI desktop application for screenshot capture, OCR, image annotation, a
 
 ## Current scope
 
-- Screen capture and image cropping via `xcap`.
-- OCR adapter using local Tesseract TSV output, retaining word boxes and confidence.
-- Serializable rectangle, arrow, text, and freehand annotation primitives.
-- SQLite clipboard history with text insertion, deduplication, search, pinning, and retention pruning.
-- Clipboard adapter for text and bitmap payloads via `arboard`.
-- GPUI application shell.
+The first implementation stage is focused on screenshot capture and the image-document workflow:
 
-HTML, RTF, file-list clipboard flavors, region-selection UI, OCR overlay rendering, annotation editing, and background clipboard watching are follow-up implementation tasks. The database model is designed to accommodate additional MIME types.
+- Enumerate connected displays and identify the OS-designated primary display.
+- Capture the primary display, a display by its current enumeration index, or all connected displays.
+- Import local images through GPUI's native path prompt.
+- Keep captured, imported, and cropped images in a shared `ImageDocument` model with managed preview-file lifetimes.
+- Convert pointer positions through a contain-fit viewport into source-image pixel coordinates.
+- Drag to select a region, preview its bounds, crop it in a background task, and continue with the derived image document.
+- Bound image import dimensions and decoder allocation.
+
+The repository also contains initial service foundations for local Tesseract TSV OCR, serializable annotation primitives, SQLite clipboard history, and text/bitmap clipboard access. Their user-facing workflows are not part of the first stage yet.
+
+HTML, RTF, file-list clipboard flavors, OCR overlay rendering, annotation editing, and background clipboard watching remain follow-up tasks. The database model is designed to accommodate additional MIME types.
 
 ## Requirements
 
@@ -25,7 +30,7 @@ cargo check
 cargo run
 ```
 
-GPUI is consumed from the upstream Zed repository; see its documentation for platform build prerequisites.
+GPUI is consumed through the standalone GPUI Community Edition crates (`gpui-ce` and `gpui_ce_platform`); see the GPUI-CE documentation for platform build prerequisites.
 
 ## Privacy
 
