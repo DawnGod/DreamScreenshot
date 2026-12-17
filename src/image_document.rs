@@ -134,6 +134,16 @@ impl ImageDocument {
             .context("encoding image document as PNG")?;
         Ok(bytes.into_inner())
     }
+
+    /// Saves the document as PNG. The extension is intentionally the caller's
+    /// responsibility so the selected file name can be normalized by the UI.
+    pub fn save_png(&self, path: impl AsRef<Path>) -> Result<()> {
+        let path = path.as_ref();
+        let bytes = self.encode_png()?;
+        std::fs::write(path, bytes)
+            .with_context(|| format!("writing PNG image: {}", path.display()))?;
+        Ok(())
+    }
 }
 
 fn write_preview(image: &DynamicImage) -> Result<NamedTempFile> {

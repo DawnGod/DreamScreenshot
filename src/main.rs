@@ -4,6 +4,7 @@ mod capture;
 mod clipboard;
 mod image_document;
 mod ocr;
+mod pin_window;
 mod selection;
 mod storage;
 mod text_entry;
@@ -27,6 +28,9 @@ fn main() {
                 KeyBinding::new("ctrl-v", key_actions::Paste, Some("DreamScreenshotAnnotationText")),
                 KeyBinding::new("ctrl-c", key_actions::Copy, Some("DreamScreenshotAnnotationText")),
                 KeyBinding::new("ctrl-x", key_actions::Cut, Some("DreamScreenshotAnnotationText")),
+                KeyBinding::new("ctrl-c", app::image_actions::CopyImage, Some("DreamScreenshot")),
+                KeyBinding::new("ctrl-s", app::image_actions::SaveImage, Some("DreamScreenshot")),
+                KeyBinding::new("ctrl-t", app::image_actions::PinImage, Some("DreamScreenshot")),
             ]);
 
             cx.open_window(WindowOptions::default(), |_, cx| {

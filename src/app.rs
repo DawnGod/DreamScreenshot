@@ -16,7 +16,10 @@ use crate::{
     image_document::{ImageDocument, ImageOrigin},
     selection::{ImageViewport, PixelRect, Point as ImagePoint, Rect, SelectionRect},
     ocr::{self, OcrResult},
+    pin_window,
 };
+
+gpui::actions!(image_actions, [CopyImage, SaveImage, PinImage]);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 enum AnnotationTool {
@@ -957,6 +960,98 @@ impl DreamScreenshotApp {
         .detach();
     }
 
+
+    fn output_document(&self) -> anyhow::Result<ImageDocument> {
+        let document = self
+            .active_document
+            .as_ref()
+            .ok_or_else(|| anyhow::anyhow!("请先截图或导入图片"))?;
+
+        match self.selection {
+            Some(selection) => document.crop(selection),
+            None => Ok(document.clone()),
+        }
+    }
+
+    fn copy_current_image(&mut self, cx: &mut Context<Self>) {
+        let result = self
+            .output_document()
+            .and_then(|document| {
+                crate::clipboard::write_image(document.image())?;
+                Ok((document.width(), document.height()))
+            });
+
+        self.status = match result {
+            Ok((width, height)) => format!("已复制图像到系统剪贴板 · {width} × {height} px"),
+            Err(error) => format!("复制图像失败：{error:#}"),
+        };
+        cx.notify();
+    }
+
+    fn save_current_image(&mut self, cx: &mut Context<Self>) {
+        let document = match self.output_document() {
+            Ok(document) => document,
+            Err(error) => {
+                self.status = format!("无法保存图像：{error:#}");
+                cx.notify();
+                return;
+            }
+        };
+
+        let directory = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
+        let receiver = cx.prompt_for_new_path(&directory, Some("Screenshot.png"));
+        self.status = "请选择 PNG 保存位置…".into();
+        cx.notify();
+
+        cx.spawn(async move |this, cx| {
+            let result = match receiver.await {
+                Ok(Ok(Some(mut path))) => {
+                    let is_png = path
+                        .extension()
+                        .is_some_and(|extension| extension.to_string_lossy().eq_ignore_ascii_case("png"));
+                    if !is_png {
+                        path.set_extension("png");
+                    }
+
+                    cx.background_spawn(async move {
+                        document.save_png(&path).map(|()| path)
+                    })
+                    .await
+                    .map(|path| format!("PNG 已保存：{}", path.display()))
+                }
+                Ok(Ok(None)) => return,
+                Ok(Err(error)) => Err(error.into()),
+                Err(_) => return,
+            };
+
+            let _ = this.update(cx, |this, cx| {
+                this.status = match result {
+                    Ok(message) => message,
+                    Err(error) => format!("保存 PNG 失败：{error:#}"),
+                };
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    fn pin_current_image(&mut self, cx: &mut Context<Self>) {
+        match self.output_document() {
+            Ok(document) => match pin_window::open(document, cx) {
+                Ok(()) => {
+                    self.status = "已创建置顶贴图窗口；可拖动标题栏移动、拖动边缘调整大小。".into();
+                }
+                Err(error) => {
+                    self.status = format!("创建置顶贴图失败：{error:#}");
+                }
+            },
+            Err(error) => {
+                self.status = format!("无法贴图：{error:#}");
+            }
+        }
+        cx.notify();
+    }
+
     fn crop_selection(&mut self, _: &ClickEvent, _: &mut Window, cx: &mut Context<Self>) {
         let (Some(document), Some(selection)) =
             (self.active_document.clone(), self.selection)
@@ -1614,6 +1709,16 @@ impl Render for DreamScreenshotApp {
             .flex()
             .flex_col()
             .size_full()
+            .key_context("DreamScreenshot")
+            .on_action(cx.listener(|this, _: &image_actions::CopyImage, _window, cx| {
+                this.copy_current_image(cx);
+            }))
+            .on_action(cx.listener(|this, _: &image_actions::SaveImage, _window, cx| {
+                this.save_current_image(cx);
+            }))
+            .on_action(cx.listener(|this, _: &image_actions::PinImage, _window, cx| {
+                this.pin_current_image(cx);
+            }))
             .bg(rgb(0x17191f))
             .text_color(rgb(0xe8eaf0))
             .child(
@@ -1888,6 +1993,44 @@ impl Render for DreamScreenshotApp {
                                     .on_click(cx.listener(Self::capture_selected_monitor))
                                     .child("截取所选显示器"),
                             )
+                            .when(self.active_document.is_some(), |row| {
+                                row.child(
+                                    div()
+                                        .id("copy-current-image")
+                                        .px(px(14.))
+                                        .py(px(9.))
+                                        .rounded(px(8.))
+                                        .bg(rgb(0x276749))
+                                        .text_color(rgb(0xffffff))
+                                        .cursor_pointer()
+                                        .on_click(cx.listener(|this, _, _, cx| this.copy_current_image(cx)))
+                                        .child(if self.selection.is_some() { "复制选区" } else { "复制图像" }),
+                                )
+                                .child(
+                                    div()
+                                        .id("save-current-image")
+                                        .px(px(14.))
+                                        .py(px(9.))
+                                        .rounded(px(8.))
+                                        .bg(rgb(0x303640))
+                                        .text_color(rgb(0xffffff))
+                                        .cursor_pointer()
+                                        .on_click(cx.listener(|this, _, _, cx| this.save_current_image(cx)))
+                                        .child(if self.selection.is_some() { "保存选区 PNG" } else { "保存 PNG" }),
+                                )
+                                .child(
+                                    div()
+                                        .id("pin-current-image")
+                                        .px(px(14.))
+                                        .py(px(9.))
+                                        .rounded(px(8.))
+                                        .bg(rgb(0x8a6d2f))
+                                        .text_color(rgb(0xffffff))
+                                        .cursor_pointer()
+                                        .on_click(cx.listener(|this, _, _, cx| this.pin_current_image(cx)))
+                                        .child("贴图置顶"),
+                                )
+                            })
                             .child(
                                 div()
                                     .id("recognize-text")
