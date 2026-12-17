@@ -44,3 +44,11 @@ impl ClipboardReader {
         Ok(None)
     }
 }
+
+/// Writes plain text to the system clipboard.
+pub fn write_text(text: &str) -> Result<()> {
+    let mut clipboard = Clipboard::new().context("opening system clipboard")?;
+    clipboard
+        .set_text(text.to_owned())
+        .context("writing text to system clipboard")
+}
