@@ -11,6 +11,7 @@ async-channel = "2"
 arboard = "3.6"
 chrono = { version = "0.4", features = ["serde"] }
 gpui = { package = "gpui-ce", version = "0.3.0" }
+gpui-tray = { version = "0.3", default-features = false, features = ["gpui-ce", "menu-state"] }
 gpui_platform = { package = "gpui_ce_platform", version = "0.3.0", features = ["font-kit", "wayland", "x11"] }
 image = { version = "0.25", features = ["png", "jpeg", "webp"] }
 rusqlite = { version = "0.37", features = ["bundled", "chrono"] }
