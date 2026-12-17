@@ -1,5 +1,5 @@
 use gpui::{
-    div, img, prelude::*, px, rgb, rgba, Bounds, ClickEvent, Context, DispatchPhase,
+    div, img, prelude::*, px, rgb, rgba, Bounds, Context, DispatchPhase,
     Hitbox, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, ObjectFit,
     Point as UiPoint, Render, Window,
 };
@@ -71,7 +71,7 @@ impl CaptureOverlay {
         }
     }
 
-    fn save_selection(&mut self, _: &ClickEvent, _window: &mut Window, cx: &mut Context<Self>) {
+    fn save_selection(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
         let document = match self.selected_document() {
             Ok(document) => document,
             Err(error) => {
@@ -113,7 +113,7 @@ impl CaptureOverlay {
         .detach();
     }
 
-    fn pin_selection(&mut self, _: &ClickEvent, window: &mut Window, cx: &mut Context<Self>) {
+    fn pin_selection(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         match self.selected_document() {
             Ok(document) => match pin_window::open(document, cx) {
                 Ok(()) => self.close_overlay(window, cx),
@@ -281,9 +281,9 @@ impl CaptureOverlay {
         id: &'static str,
         label: &'static str,
         color: u32,
-        action: impl Fn(&mut Self, &ClickEvent, &mut Window, &mut Context<Self>) + 'static,
+        action: impl Fn(&mut Self, &mut Window, &mut Context<Self>) + 'static,
         cx: &mut Context<Self>,
-    ) -> gpui::Div {
+    ) -> impl IntoElement {
         div()
             .id(id)
             .px(px(16.0))
@@ -292,8 +292,8 @@ impl CaptureOverlay {
             .bg(rgb(color))
             .text_color(rgb(0xffffff))
             .cursor_pointer()
-            .on_click(cx.listener(move |this, event, window, cx| {
-                action(this, event, window, cx);
+            .on_click(cx.listener(move |this, _event, window, cx| {
+                action(this, window, cx);
             }))
             .child(label)
     }
@@ -376,21 +376,21 @@ impl Render for CaptureOverlay {
                                             "capture-copy",
                                             "复制",
                                             0x276749,
-                                            Self::copy_selection,
+                                            |this, window, cx| this.copy_selection(window, cx),
                                             cx,
                                         ))
                                         .child(Self::toolbar_button(
                                             "capture-save",
                                             "保存",
                                             0x354b70,
-                                            Self::save_selection,
+                                            |this, window, cx| this.save_selection(window, cx),
                                             cx,
                                         ))
                                         .child(Self::toolbar_button(
                                             "capture-pin",
                                             "贴图",
                                             0x8a6d2f,
-                                            Self::pin_selection,
+                                            |this, window, cx| this.pin_selection(window, cx),
                                             cx,
                                         ))
                                     })
@@ -398,7 +398,7 @@ impl Render for CaptureOverlay {
                                         "capture-cancel",
                                         "取消",
                                         0x3c424d,
-                                        |this, _, window, cx| {
+                                        |this, window, cx| {
                                             this.close_overlay(window, cx);
                                         },
                                         cx,
