@@ -1,10 +1,10 @@
 use std::ops::Range;
 
 use gpui::{
-    actions, div, fill, point, px, relative, rgb, App, Bounds, ClipboardItem, Context,
+    div, fill, point, px, relative, rgb, App, Bounds, ClipboardItem, Context,
     Element, ElementInputHandler, Entity, EntityInputHandler, FocusHandle, Focusable,
     GlobalElementId, IntoElement, LayoutId, PaintQuad, Pixels, ShapedLine, SharedString,
-    Style, TextAlign, TextRun, UTF16Selection, UnderlineStyle, Window, prelude::*,
+    Style, TextAlign, TextRun, UTF16Selection, Window, prelude::*,
 };
 
 pub mod key_actions {
@@ -35,8 +35,8 @@ impl AnnotationTextEntry {
     pub fn new(cx: &mut Context<Self>) -> Self {
         Self {
             focus_handle: cx.focus_handle(),
-            value: "输入标注文字…".into(),
-            selected_range: 0.."输入标注文字…".len(),
+            value: "".into(),
+            selected_range: 0..0,
             selection_reversed: false,
             marked_range: None,
             last_layout: None,
@@ -422,7 +422,7 @@ struct TextElement {
 }
 
 struct TextPrepaint {
-    line: ShapedLine,
+    line: Option<ShapedLine>,
     cursor: Option<PaintQuad>,
     selection: Option<PaintQuad>,
 }
@@ -517,7 +517,7 @@ impl Element for TextElement {
             )
         };
         TextPrepaint {
-            line,
+            line: Some(line),
             cursor,
             selection,
         }
@@ -543,12 +543,9 @@ impl Element for TextElement {
         if let Some(selection) = prepaint.selection.take() {
             window.paint_quad(selection);
         }
-        let line = std::mem::replace(
-            &mut prepaint.line,
-            window
-                .text_system()
-                .shape_line("", px(12.), &[], None),
-        );
+        let Some(line) = prepaint.line.take() else {
+            return;
+        };
         let _ = line.paint(
             bounds.origin,
             window.line_height(),
