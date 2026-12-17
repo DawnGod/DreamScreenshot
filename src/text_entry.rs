@@ -250,9 +250,10 @@ impl AnnotationTextEntry {
     fn on_mouse_down(
         &mut self,
         event: &gpui::MouseDownEvent,
-        _: &mut Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        window.focus(&self.focus_handle, cx);
         let offset = self.index_for_mouse_position(event.position);
         self.is_selecting = true;
         if event.modifiers.shift {
@@ -396,6 +397,25 @@ impl EntityInputHandler for AnnotationTextEntry {
                 bounds.bottom(),
             ),
         ))
+    }
+
+    fn set_selected_text_range(
+        &mut self,
+        range_utf16: Range<usize>,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.selected_range = self.range_from_utf16(&range_utf16);
+        self.selection_reversed = false;
+        cx.notify();
+    }
+
+    fn text_length_utf16(
+        &mut self,
+        _: &mut Window,
+        _: &mut Context<Self>,
+    ) -> Option<usize> {
+        Some(self.value.encode_utf16().count())
     }
 
     fn character_index_for_point(
