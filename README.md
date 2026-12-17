@@ -15,7 +15,7 @@ The first implementation stage is focused on screenshot capture and the image-do
 - Drag to select a region, preview its bounds, crop it in a background task, and continue with the derived image document.
 - Bound image import dimensions and decoder allocation.
 
-The repository also contains initial service foundations for local Tesseract TSV OCR, serializable annotation primitives, SQLite clipboard history, and text/bitmap clipboard access. Their user-facing workflows are not part of the first stage yet.
+The initial OCR workflow is now connected to the image UI: it can recognize either the current selection or the full image through local Tesseract and display extracted text. TSV word boxes and confidence are parsed by the OCR service; drawing word-box overlays, language selection, and richer result editing remain follow-up work. The repository also contains serializable annotation primitives, SQLite clipboard history, and text/bitmap clipboard access, whose full user-facing workflows are still pending.
 
 HTML, RTF, file-list clipboard flavors, OCR overlay rendering, annotation editing, and background clipboard watching remain follow-up tasks. The database model is designed to accommodate additional MIME types.
 
