@@ -3,7 +3,7 @@
 The project is split into independently testable service modules.
 
 - **app**: GPUI presentation shell. UI state should call service APIs rather than issue SQL.
-- **capture**: monitor enumeration and display capture. Cropping is performed by the image-document layer so all image sources share identical validation and coordinate semantics.
+- **capture**: monitor enumeration and display capture. The UI refreshes the monitor list and stores only the current enumeration index; capture re-enumerates before use to reduce stale-index errors. Cropping is performed by the image-document layer so all image sources share identical validation and coordinate semantics.
 - **image_document**: owns decoded image data, source metadata, managed preview files, crop operations, and PNG encoding.
 - **selection**: maps GPUI viewport coordinates to source-image pixels. Persisted selection geometry never depends on UI layout units.
 - **ocr**: local Tesseract adapter. TSV preserves text, confidence and word bounding boxes.
