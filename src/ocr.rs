@@ -73,11 +73,7 @@ fn tesseract_command() -> Command {
     command
 }
 
-fn run_tesseract<I, S>(args: I) -> Result<Output>
-where
-    I: IntoIterator<Item = S>,
-    S: AsRef<std::ffi::OsStr>,
-{
+fn run_tesseract(args: &[OsString]) -> Result<Output> {
     let executable = tesseract_executable();
     tesseract_command()
         .args(args)
@@ -93,7 +89,7 @@ where
 
 /// Returns installed language codes reported by the configured Tesseract binary.
 pub fn available_languages() -> Result<Vec<String>> {
-    let output = run_tesseract(["--list-langs"])?;
+    let output = run_tesseract(&[OsString::from("--list-langs")])?;
     if !output.status.success() {
         bail!(
             "Tesseract 查询语言包失败：{}",
@@ -109,13 +105,14 @@ pub fn available_languages() -> Result<Vec<String>> {
 /// Runs local Tesseract and parses TSV word boxes. Requires the requested
 /// language data to be installed alongside Tesseract or in its configured tessdata path.
 pub fn recognize(image_path: &Path, language: &str) -> Result<OcrResult> {
-    let output = run_tesseract([
-        image_path.as_os_str(),
-        OsString::from("stdout").as_os_str(),
-        OsString::from("-l").as_os_str(),
-        OsString::from(language).as_os_str(),
-        OsString::from("tsv").as_os_str(),
-    ])?;
+    let args = [
+        image_path.as_os_str().to_owned(),
+        OsString::from("stdout"),
+        OsString::from("-l"),
+        OsString::from(language),
+        OsString::from("tsv"),
+    ];
+    let output = run_tesseract(&args)?;
     if !output.status.success() {
         bail!(
             "Tesseract 识别失败（语言：{language}）：{}",
