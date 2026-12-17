@@ -65,7 +65,8 @@ impl AnnotationTextEntry {
     }
 
     pub fn set_value(&mut self, value: impl Into<String>, cx: &mut Context<Self>) {
-        self.value = value.into().into();
+        let value: String = value.into();
+        self.value = value.into();
         let cursor = self.value.len();
         self.selected_range = cursor..cursor;
         self.selection_reversed = false;
