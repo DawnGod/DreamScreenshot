@@ -1,0 +1,202 @@
+//! Image-space selection geometry.
+//!
+//! All persisted selection coordinates are expressed in source-image pixels,
+//! never in GPUI layout units. Convert pointer coordinates through
+//! `ImageViewport` before constructing a `SelectionRect`.
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Point {
+    pub x: f64,
+    pub y: f64,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Rect {
+    pub x: f64,
+    pub y: f64,
+    pub width: f64,
+    pub height: f64,
+}
+
+impl Rect {
+    pub fn right(self) -> f64 { self.x + self.width }
+    pub fn bottom(self) -> f64 { self.y + self.height }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PixelRect {
+    pub x: u32,
+    pub y: u32,
+    pub width: u32,
+    pub height: u32,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct SelectionRect {
+    pub rect: Rect,
+}
+
+impl SelectionRect {
+    /// Builds a normalized selection from two image-space points.
+    /// Coordinates are clamped to image bounds, so reverse-direction drags
+    /// and drags ending outside the image behave predictably.
+    pub fn from_points(start: Point, end: Point, image_width: u32, image_height: u32) -> Option<Self> {
+        if image_width == 0 || image_height == 0 {
+            return None;
+        }
+
+        let max_x = f64::from(image_width);
+        let max_y = f64::from(image_height);
+        let x1 = start.x.clamp(0.0, max_x);
+        let y1 = start.y.clamp(0.0, max_y);
+        let x2 = end.x.clamp(0.0, max_x);
+        let y2 = end.y.clamp(0.0, max_y);
+
+        let left = x1.min(x2);
+        let top = y1.min(y2);
+        let right = x1.max(x2);
+        let bottom = y1.max(y2);
+
+        if right - left < 1.0 || bottom - top < 1.0 {
+            return None;
+        }
+
+        Some(Self {
+            rect: Rect { x: left, y: top, width: right - left, height: bottom - top },
+        })
+    }
+
+    /// Converts a floating-point image selection into a safe integer crop.
+    /// The right/bottom edges are rounded up to avoid losing covered pixels.
+    pub fn to_pixels(self, image_width: u32, image_height: u32) -> Option<PixelRect> {
+        if image_width == 0 || image_height == 0 {
+            return None;
+        }
+
+        let max_x = f64::from(image_width);
+        let max_y = f64::from(image_height);
+        let left = self.rect.x.floor().clamp(0.0, max_x) as u32;
+        let top = self.rect.y.floor().clamp(0.0, max_y) as u32;
+        let right = self.rect.right().ceil().clamp(0.0, max_x) as u32;
+        let bottom = self.rect.bottom().ceil().clamp(0.0, max_y) as u32;
+
+        if right <= left || bottom <= top {
+            return None;
+        }
+
+        Some(PixelRect { x: left, y: top, width: right - left, height: bottom - top })
+    }
+}
+
+/// Describes the image's letterboxed content rectangle inside a UI viewport.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ImageViewport {
+    pub content: Rect,
+    pub image_width: u32,
+    pub image_height: u32,
+    pub scale: f64,
+}
+
+impl ImageViewport {
+    /// Fits an image inside a layout rectangle using contain semantics.
+    /// The returned content rect excludes letterbox/pillarbox padding.
+    pub fn contain(bounds: Rect, image_width: u32, image_height: u32) -> Option<Self> {
+        if bounds.width <= 0.0 || bounds.height <= 0.0 || image_width == 0 || image_height == 0 {
+            return None;
+        }
+
+        let scale = (bounds.width / f64::from(image_width))
+            .min(bounds.height / f64::from(image_height));
+        if !scale.is_finite() || scale <= 0.0 {
+            return None;
+        }
+
+        let width = f64::from(image_width) * scale;
+        let height = f64::from(image_height) * scale;
+        Some(Self {
+            content: Rect {
+                x: bounds.x + (bounds.width - width) / 2.0,
+                y: bounds.y + (bounds.height - height) / 2.0,
+                width,
+                height,
+            },
+            image_width,
+            image_height,
+            scale,
+        })
+    }
+
+    /// Converts a UI-space pointer position into source-image pixels.
+    /// Returns None for clicks in the letterboxed area.
+    pub fn to_image_point(self, point: Point) -> Option<Point> {
+        let right = self.content.right();
+        let bottom = self.content.bottom();
+        if point.x < self.content.x || point.y < self.content.y || point.x > right || point.y > bottom {
+            return None;
+        }
+
+        Some(Point {
+            x: ((point.x - self.content.x) / self.scale).clamp(0.0, f64::from(self.image_width)),
+            y: ((point.y - self.content.y) / self.scale).clamp(0.0, f64::from(self.image_height)),
+        })
+    }
+
+    pub fn selection_from_ui_points(self, start: Point, end: Point) -> Option<SelectionRect> {
+        let start = self.to_image_point(start)?;
+        let end = self.to_image_point(end)?;
+        SelectionRect::from_points(start, end, self.image_width, self.image_height)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reverse_drag_is_normalized() {
+        let selection = SelectionRect::from_points(
+            Point { x: 90.0, y: 70.0 },
+            Point { x: 10.0, y: 20.0 },
+            100,
+            100,
+        ).unwrap();
+        assert_eq!(selection.rect, Rect { x: 10.0, y: 20.0, width: 80.0, height: 50.0 });
+    }
+
+    #[test]
+    fn selection_is_clamped_to_image_bounds() {
+        let selection = SelectionRect::from_points(
+            Point { x: -10.0, y: 20.0 },
+            Point { x: 40.0, y: 120.0 },
+            100,
+            80,
+        ).unwrap();
+        assert_eq!(selection.to_pixels(100, 80), Some(PixelRect { x: 0, y: 20, width: 40, height: 60 }));
+    }
+
+    #[test]
+    fn rejects_zero_area_and_empty_images() {
+        assert!(SelectionRect::from_points(Point { x: 1.0, y: 1.0 }, Point { x: 1.0, y: 20.0 }, 100, 100).is_none());
+        assert!(SelectionRect::from_points(Point { x: 0.0, y: 0.0 }, Point { x: 5.0, y: 5.0 }, 0, 100).is_none());
+    }
+
+    #[test]
+    fn viewport_excludes_letterbox_padding() {
+        let viewport = ImageViewport::contain(
+            Rect { x: 0.0, y: 0.0, width: 400.0, height: 400.0 },
+            800,
+            400,
+        ).unwrap();
+        assert_eq!(viewport.content, Rect { x: 0.0, y: 100.0, width: 400.0, height: 200.0 });
+        assert!(viewport.to_image_point(Point { x: 200.0, y: 50.0 }).is_none());
+        assert_eq!(viewport.to_image_point(Point { x: 200.0, y: 200.0 }), Some(Point { x: 400.0, y: 200.0 }));
+    }
+
+    #[test]
+    fn fractional_selection_rounds_outward() {
+        let selection = SelectionRect {
+            rect: Rect { x: 1.2, y: 2.2, width: 3.1, height: 4.1 },
+        };
+        assert_eq!(selection.to_pixels(20, 20), Some(PixelRect { x: 1, y: 2, width: 4, height: 5 }));
+    }
+}
