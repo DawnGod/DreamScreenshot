@@ -2,10 +2,13 @@
 
 use anyhow::{Context, Result};
 use chrono::{DateTime, Utc};
-use image::{DynamicImage, ImageFormat, ImageReader};
+use image::{DynamicImage, ImageFormat, ImageReader, Limits};
 use std::{io::{Cursor, Write}, path::{Path, PathBuf}, sync::Arc};
 use tempfile::{Builder, NamedTempFile};
 use uuid::Uuid;
+
+const MAX_IMAGE_DIMENSION: u32 = 32_768;
+const MAX_IMAGE_ALLOCATION: u64 = 512 * 1024 * 1024;
 
 use crate::selection::{PixelRect, SelectionRect};
 
@@ -28,11 +31,16 @@ pub struct ImageDocument {
 impl ImageDocument {
     pub fn open(path: impl AsRef<Path>) -> Result<Self> {
         let path = path.as_ref().to_path_buf();
-        let image = ImageReader::open(&path)
+        let mut reader = ImageReader::open(&path)
             .with_context(|| format!("opening image file: {}", path.display()))?
             .with_guessed_format()
-            .context("detecting image format")?
-            .decode()
+            .context("detecting image format")?;
+        reader.limits(Limits {
+            max_image_width: Some(MAX_IMAGE_DIMENSION),
+            max_image_height: Some(MAX_IMAGE_DIMENSION),
+            max_alloc: Some(MAX_IMAGE_ALLOCATION),
+        });
+        let image = reader.decode()
             .with_context(|| format!("decoding image file: {}", path.display()))?;
 
         Ok(Self::new(image, ImageOrigin::File { path }))
