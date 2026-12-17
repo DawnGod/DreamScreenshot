@@ -2,7 +2,7 @@ use gpui::{
     canvas, point, prelude::*, div, img, px, rgb, rgba, Bounds, ClickEvent, Context,
     DispatchPhase, FontWeight, Hitbox, MouseButton, MouseDownEvent, MouseMoveEvent,
     MouseUpEvent, ObjectFit, PathBuilder, Pixels, Point as UiPoint, TextAlign, TextRun,
-    Window, hsla,
+    Window, WindowBounds, WindowKind, WindowOptions, hsla,
 };
 use std::path::PathBuf;
 
@@ -17,9 +17,12 @@ use crate::{
     selection::{ImageViewport, PixelRect, Point as ImagePoint, Rect, SelectionRect},
     ocr::{self, OcrResult},
     pin_window,
+    capture_overlay::CaptureOverlay,
 };
 
-gpui::actions!(image_actions, [CopyImage, SaveImage, PinImage]);
+use std::time::Duration;
+
+gpui::actions!(image_actions, [CopyImage, SaveImage, PinImage, StartCapture]);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 enum AnnotationTool {
@@ -79,6 +82,7 @@ pub struct DreamScreenshotApp {
     annotation_move: Option<AnnotationMoveState>,
     annotation_text_entry: Option<gpui::Entity<AnnotationTextEntry>>,
     canvas_size: Option<(f64, f64)>,
+    active_capture_requested: bool,
 }
 
 impl DreamScreenshotApp {
@@ -290,6 +294,69 @@ impl DreamScreenshotApp {
         self.selected_annotation = None;
         self.status = format!("已删除标注 · 剩余 {} 个", self.annotations.len());
         cx.notify();
+    }
+
+
+    fn start_region_capture(
+        &mut self,
+        _: &StartCapture,
+        _window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.active_capture_requested {
+            return;
+        }
+
+        self.active_capture_requested = true;
+        self.status = "正在准备全屏截图…".into();
+        cx.notify();
+
+        // Hide all application windows before capture so the editor itself is
+        // not included in the screenshot. Capture is performed off the UI thread.
+        cx.hide();
+
+        cx.spawn(async move |this, cx| {
+            let result = cx.background_spawn(async move {
+                std::thread::sleep(Duration::from_millis(140));
+                let captured = capture::capture_primary_monitor()?;
+                ImageDocument::from_capture(captured.image, captured.info.name)
+            }).await;
+
+            let _ = this.update(cx, |this, cx| {
+                this.active_capture_requested = false;
+                match result {
+                    Ok(document) => {
+                        let bounds = cx
+                            .primary_display()
+                            .map(|display| display.bounds())
+                            .unwrap_or_else(|| Bounds::maximized(None, cx));
+                        let options = WindowOptions {
+                            window_bounds: Some(WindowBounds::Fullscreen(bounds)),
+                            titlebar: None,
+                            kind: WindowKind::PopUp,
+                            is_movable: false,
+                            is_resizable: false,
+                            ..Default::default()
+                        };
+
+                        match cx.open_window(options, move |_, cx| {
+                            cx.new(|_| CaptureOverlay::new(document))
+                        }) {
+                            Ok(_handle) => cx.activate(true),
+                            Err(error) => {
+                                this.status = format!("无法打开截图选区层：{error:#}");
+                                cx.activate(true);
+                            }
+                        }
+                    }
+                    Err(error) => {
+                        this.status = format!("截图失败：{error:#}");
+                        cx.activate(true);
+                        cx.notify();
+                    }
+                }
+            });
+        }).detach();
     }
 
     fn refresh_monitors(&mut self, _: &ClickEvent, _: &mut Window, cx: &mut Context<Self>) {
@@ -1710,6 +1777,9 @@ impl Render for DreamScreenshotApp {
             .flex_col()
             .size_full()
             .key_context("DreamScreenshot")
+            .on_action(cx.listener(|this, action: &StartCapture, window, cx| {
+                this.start_region_capture(action, window, cx);
+            }))
             .on_action(cx.listener(|this, _: &CopyImage, _window, cx| {
                 this.copy_current_image(cx);
             }))

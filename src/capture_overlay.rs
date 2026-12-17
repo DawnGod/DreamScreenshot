@@ -1,0 +1,452 @@
+use gpui::{
+    div, img, prelude::*, px, rgb, rgba, Bounds, ClickEvent, Context, DispatchPhase,
+    Hitbox, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, ObjectFit,
+    Point as UiPoint, Render, Window,
+};
+use std::path::PathBuf;
+
+use crate::{
+    image_document::ImageDocument,
+    selection::{ImageViewport, Point, Rect, SelectionRect},
+    clipboard,
+    pin_window,
+};
+
+gpui::actions!(capture_overlay_actions, [CancelCapture, ConfirmCapture]);
+
+pub struct CaptureOverlay {
+    document: ImageDocument,
+    drag_start: Option<Point>,
+    drag_current: Option<Point>,
+    selection: Option<SelectionRect>,
+}
+
+impl CaptureOverlay {
+    pub fn new(document: ImageDocument) -> Self {
+        Self {
+            document,
+            drag_start: None,
+            drag_current: None,
+            selection: None,
+        }
+    }
+
+    fn selected_document(&self) -> anyhow::Result<ImageDocument> {
+        match self.selection {
+            Some(selection) => self.document.crop(selection),
+            None => anyhow::bail!("请先拖动鼠标选择截图区域"),
+        }
+    }
+
+    fn close_overlay(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        window.remove_window();
+        // The original editor was hidden before capture. Reactivate the app
+        // so its main window becomes available again after this overlay closes.
+        cx.activate(true);
+    }
+
+    fn cancel(&mut self, _: &CancelCapture, window: &mut Window, cx: &mut Context<Self>) {
+        self.close_overlay(window, cx);
+    }
+
+    fn confirm(&mut self, _: &ConfirmCapture, window: &mut Window, cx: &mut Context<Self>) {
+        self.copy_selection(window, cx);
+    }
+
+    fn copy_selection(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        match self.selected_document().and_then(|document| {
+            clipboard::write_image(document.image())?;
+            Ok((document.width(), document.height()))
+        }) {
+            Ok((width, height)) => {
+                log::info!("Copied selected screen region: {width} x {height}");
+                self.close_overlay(window, cx);
+            }
+            Err(error) => {
+                log::error!("Could not copy selected screen region: {error:#}");
+                cx.notify();
+            }
+        }
+    }
+
+    fn save_selection(&mut self, _: &ClickEvent, window: &mut Window, cx: &mut Context<Self>) {
+        let document = match self.selected_document() {
+            Ok(document) => document,
+            Err(error) => {
+                log::warn!("Cannot save capture selection: {error:#}");
+                return;
+            }
+        };
+
+        let directory = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
+        let receiver = cx.prompt_for_new_path(&directory, Some("Screenshot.png"));
+
+        cx.spawn(async move |this, cx| {
+            let result = match receiver.await {
+                Ok(Ok(Some(mut path))) => {
+                    if !path.extension().is_some_and(|extension| {
+                        extension.to_string_lossy().eq_ignore_ascii_case("png")
+                    }) {
+                        path.set_extension("png");
+                    }
+                    cx.background_spawn(async move {
+                        document.save_png(&path).map(|()| path)
+                    })
+                    .await
+                }
+                Ok(Ok(None)) => return,
+                Ok(Err(error)) => Err(error.into()),
+                Err(_) => return,
+            };
+
+            let _ = this.update(cx, |this, window, cx| {
+                match result {
+                    Ok(path) => {
+                        log::info!("Saved screen capture: {}", path.display());
+                        this.close_overlay(window, cx);
+                    }
+                    Err(error) => {
+                        log::error!("Failed to save screen capture: {error:#}");
+                        cx.notify();
+                    }
+                }
+            });
+        })
+        .detach();
+        let _ = window;
+    }
+
+    fn pin_selection(&mut self, _: &ClickEvent, window: &mut Window, cx: &mut Context<Self>) {
+        match self.selected_document() {
+            Ok(document) => match pin_window::open(document, cx) {
+                Ok(()) => self.close_overlay(window, cx),
+                Err(error) => log::error!("Could not pin capture: {error:#}"),
+            },
+            Err(error) => log::warn!("Cannot pin capture selection: {error:#}"),
+        }
+    }
+
+    fn pointer_to_image(
+        position: UiPoint<gpui::Pixels>,
+        bounds: Bounds<gpui::Pixels>,
+        image_width: u32,
+        image_height: u32,
+        clamp_to_image: bool,
+    ) -> Option<Point> {
+        let viewport = ImageViewport::contain(
+            Rect {
+                x: 0.0,
+                y: 0.0,
+                width: f64::from(bounds.size.width),
+                height: f64::from(bounds.size.height),
+            },
+            image_width,
+            image_height,
+        )?;
+
+        let mut local = Point {
+            x: f64::from(position.x - bounds.origin.x),
+            y: f64::from(position.y - bounds.origin.y),
+        };
+
+        if clamp_to_image {
+            local.x = local.x.clamp(viewport.content.x, viewport.content.right());
+            local.y = local.y.clamp(viewport.content.y, viewport.content.bottom());
+        }
+
+        viewport.to_image_point(local)
+    }
+
+    fn begin_drag(
+        &mut self,
+        event: &MouseDownEvent,
+        phase: DispatchPhase,
+        hitbox: &Hitbox,
+        window: &Window,
+    ) {
+        if phase != DispatchPhase::Bubble || event.button != MouseButton::Left {
+            return;
+        }
+
+        let bounds = hitbox.bounds;
+        // Leave the bottom toolbar interactive instead of treating it as a
+        // selection start.
+        if event.position.y >= bounds.bottom() - px(92.0) {
+            return;
+        }
+
+        if let Some(point) = Self::pointer_to_image(
+            event.position,
+            bounds,
+            self.document.width(),
+            self.document.height(),
+            false,
+        ) {
+            self.drag_start = Some(point);
+            self.drag_current = Some(point);
+            self.selection = None;
+            let _ = window;
+        }
+    }
+
+    fn update_drag(
+        &mut self,
+        event: &MouseMoveEvent,
+        phase: DispatchPhase,
+        hitbox: &Hitbox,
+        cx: &mut Context<Self>,
+    ) {
+        if phase != DispatchPhase::Bubble || self.drag_start.is_none() {
+            return;
+        }
+
+        if let Some(point) = Self::pointer_to_image(
+            event.position,
+            hitbox.bounds,
+            self.document.width(),
+            self.document.height(),
+            true,
+        ) {
+            self.drag_current = Some(point);
+            cx.notify();
+        }
+    }
+
+    fn finish_drag(
+        &mut self,
+        event: &MouseUpEvent,
+        phase: DispatchPhase,
+        hitbox: &Hitbox,
+        cx: &mut Context<Self>,
+    ) {
+        if phase != DispatchPhase::Bubble || event.button != MouseButton::Left {
+            return;
+        }
+
+        let Some(start) = self.drag_start.take() else {
+            return;
+        };
+        let end = Self::pointer_to_image(
+            event.position,
+            hitbox.bounds,
+            self.document.width(),
+            self.document.height(),
+            true,
+        )
+        .or(self.drag_current);
+
+        self.drag_current = None;
+        self.selection = end.and_then(|end| {
+            SelectionRect::from_points(
+                start,
+                end,
+                self.document.width(),
+                self.document.height(),
+            )
+        });
+        cx.notify();
+    }
+
+    fn selection_ui_rect(&self, bounds: Bounds<gpui::Pixels>) -> Option<(f32, f32, f32, f32)> {
+        let selection = self.selection.or_else(|| {
+            let (Some(start), Some(end)) = (self.drag_start, self.drag_current) else {
+                return None;
+            };
+            SelectionRect::from_points(start, end, self.document.width(), self.document.height())
+        })?;
+
+        let viewport = ImageViewport::contain(
+            Rect {
+                x: 0.0,
+                y: 0.0,
+                width: f64::from(bounds.size.width),
+                height: f64::from(bounds.size.height),
+            },
+            self.document.width(),
+            self.document.height(),
+        )?;
+
+        Some((
+            (viewport.content.x + selection.rect.x * viewport.scale) as f32,
+            (viewport.content.y + selection.rect.y * viewport.scale) as f32,
+            (selection.rect.width * viewport.scale) as f32,
+            (selection.rect.height * viewport.scale) as f32,
+        ))
+    }
+
+    fn toolbar_button(
+        id: &'static str,
+        label: &'static str,
+        color: u32,
+        action: impl Fn(&mut Self, &ClickEvent, &mut Window, &mut Context<Self>) + 'static,
+        cx: &mut Context<Self>,
+    ) -> gpui::Div {
+        div()
+            .id(id)
+            .px(px(16.0))
+            .py(px(10.0))
+            .rounded(px(7.0))
+            .bg(rgb(color))
+            .text_color(rgb(0xffffff))
+            .cursor_pointer()
+            .on_click(cx.listener(move |this, event, window, cx| {
+                action(this, event, window, cx);
+            }))
+            .child(label)
+    }
+}
+
+impl Render for CaptureOverlay {
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let preview = self
+            .document
+            .preview_path()
+            .map(|path| path.to_path_buf());
+        let selection_ui = self.selection_ui_rect(_window.bounds());
+        let has_selection = self.selection.is_some();
+
+        div()
+            .size_full()
+            .relative()
+            .key_context("DreamScreenshotCaptureOverlay")
+            .bg(rgb(0x12151c))
+            .on_action(cx.listener(|this, action: &CancelCapture, window, cx| {
+                this.cancel(action, window, cx);
+            }))
+            .on_action(cx.listener(|this, action: &ConfirmCapture, window, cx| {
+                this.confirm(action, window, cx);
+            }))
+            .when_some(preview, |root, path| {
+                root.child(
+                    img(path)
+                        .size_full()
+                        .object_fit(ObjectFit::Contain),
+                )
+            })
+            .child(
+                div()
+                    .absolute()
+                    .inset_0()
+                    .bg(rgba(0x00000058))
+                    .child(
+                        div()
+                            .absolute()
+                            .left(px(0.0))
+                            .right(px(0.0))
+                            .bottom(px(0.0))
+                            .h(px(84.0))
+                            .px(px(24.0))
+                            .flex()
+                            .items_center()
+                            .justify_between()
+                            .bg(rgba(0x17191fee))
+                            .border_t_1()
+                            .border_color(rgb(0x454c59))
+                            .child(
+                                div()
+                                    .flex()
+                                    .flex_col()
+                                    .gap(px(4.0))
+                                    .child(
+                                        div()
+                                            .text_size(px(15.0))
+                                            .text_color(rgb(0xffffff))
+                                            .child(if has_selection {
+                                                "已选择区域"
+                                            } else {
+                                                "拖动鼠标选择截图区域"
+                                            }),
+                                    )
+                                    .child(
+                                        div()
+                                            .text_size(px(12.0))
+                                            .text_color(rgb(0xaeb5c2))
+                                            .child("Enter 复制 · Esc 取消"),
+                                    ),
+                            )
+                            .child(
+                                div()
+                                    .flex()
+                                    .gap(px(8.0))
+                                    .when(has_selection, |row| {
+                                        row.child(Self::toolbar_button(
+                                            "capture-copy",
+                                            "复制",
+                                            0x276749,
+                                            Self::copy_selection,
+                                            cx,
+                                        ))
+                                        .child(Self::toolbar_button(
+                                            "capture-save",
+                                            "保存",
+                                            0x354b70,
+                                            Self::save_selection,
+                                            cx,
+                                        ))
+                                        .child(Self::toolbar_button(
+                                            "capture-pin",
+                                            "贴图",
+                                            0x8a6d2f,
+                                            Self::pin_selection,
+                                            cx,
+                                        ))
+                                    })
+                                    .child(Self::toolbar_button(
+                                        "capture-cancel",
+                                        "取消",
+                                        0x3c424d,
+                                        |this, _, window, cx| {
+                                            this.close_overlay(window, cx);
+                                        },
+                                        cx,
+                                    )),
+                            ),
+                    ),
+            )
+            .when_some(selection_ui, |root, (x, y, width, height)| {
+                root.child(
+                    div()
+                        .absolute()
+                        .left(px(x))
+                        .top(px(y))
+                        .w(px(width))
+                        .h(px(height))
+                        .border_2()
+                        .border_color(rgb(0x55d6be))
+                        .bg(rgba(0x55d6be20)),
+                )
+            })
+            .child(
+                div()
+                    .absolute()
+                    .left(px(0.0))
+                    .top(px(0.0))
+                    .right(px(0.0))
+                    .bottom(px(84.0))
+                    .on_mouse_down_all({
+                        let view = cx.weak_entity();
+                        move |event, phase, hitbox, window, app| {
+                            let _ = view.update_in(app, |this, _, _cx| {
+                                this.begin_drag(event, phase, hitbox, window);
+                            });
+                        }
+                    })
+                    .on_mouse_move_all({
+                        let view = cx.weak_entity();
+                        move |event, phase, hitbox, _window, app| {
+                            let _ = view.update_in(app, |this, _, cx| {
+                                this.update_drag(event, phase, hitbox, cx);
+                            });
+                        }
+                    })
+                    .on_mouse_up_all({
+                        let view = cx.weak_entity();
+                        move |event, phase, hitbox, _window, app| {
+                            let _ = view.update_in(app, |this, _, cx| {
+                                this.finish_drag(event, phase, hitbox, cx);
+                            });
+                        }
+                    }),
+            )
+    }
+}
