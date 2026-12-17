@@ -15,12 +15,14 @@ struct PinnedImageWindow {
     opacity: f32,
 }
 
-impl Render for PinnedImageWindow {
+impl PinnedImageWindow {
     fn change_opacity(&mut self, delta: f32, cx: &mut Context<Self>) {
         self.opacity = (self.opacity + delta).clamp(0.15, 1.0);
         cx.notify();
     }
+}
 
+impl Render for PinnedImageWindow {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let preview = self.preview_path.clone();
         let scale = self.scale;
