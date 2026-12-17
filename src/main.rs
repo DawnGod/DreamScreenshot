@@ -22,6 +22,7 @@ struct DreamScreenshotTray(Tray);
 
 impl Global for DreamScreenshotTray {}
 
+#[cfg(windows)]
 fn setup_tray(cx: &mut App) -> gpui_tray::Result<()> {
     let icon = dream_screenshot_icon()?;
     let tray = Tray::builder()
@@ -43,10 +44,12 @@ fn setup_tray(cx: &mut App) -> gpui_tray::Result<()> {
     Ok(())
 }
 
+#[cfg(windows)]
 fn show_main_window(_: &ShowMainWindow, cx: &mut App) {
     cx.activate(true);
 }
 
+#[cfg(windows)]
 fn quit_application(_: &QuitApplication, cx: &mut App) {
     let tray = cx.global::<DreamScreenshotTray>().0.clone();
     if let Err(error) = tray.close(cx) {
@@ -55,6 +58,7 @@ fn quit_application(_: &QuitApplication, cx: &mut App) {
     cx.quit();
 }
 
+#[cfg(windows)]
 fn dream_screenshot_icon() -> gpui_tray::Result<Icon> {
     const SIZE: u32 = 32;
     let mut rgba = vec![0_u8; (SIZE * SIZE * 4) as usize];
@@ -85,8 +89,21 @@ fn main() {
     application()
         .with_quit_mode(QuitMode::Explicit)
         .run(|cx: &mut App| {
-            if let Err(error) = setup_tray(cx) {
-                eprintln!("Failed to create DreamScreenshot system tray icon: {error}");
+            #[cfg(windows)]
+            let tray_installed = match setup_tray(cx) {
+                Ok(()) => true,
+                Err(error) => {
+                    eprintln!("Failed to create DreamScreenshot system tray icon: {error}");
+                    false
+                }
+            };
+            #[cfg(not(windows))]
+            let tray_installed = false;
+
+            if !tray_installed {
+                // Without a working tray entry point, closing the last window
+                // must still terminate the process instead of leaving it hidden.
+                cx.set_quit_mode(QuitMode::LastWindowClosed);
             }
 
             cx.bind_keys([
@@ -114,9 +131,13 @@ fn main() {
             cx.open_window(WindowOptions::default(), |window, cx| {
                 // Closing the editor hides the app into the tray. The process
                 // remains resident until the tray menu's explicit Exit action.
-                window.on_window_should_close(cx, |_, cx| {
-                    cx.hide();
-                    false
+                window.on_window_should_close(cx, move |_, cx| {
+                    if tray_installed {
+                        cx.hide();
+                        false
+                    } else {
+                        true
+                    }
                 });
 
                 let text_entry = cx.new(|cx| text_entry::AnnotationTextEntry::new(cx));
