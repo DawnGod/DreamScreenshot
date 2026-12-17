@@ -1,4 +1,8 @@
-use gpui::*;
+use gpui::{
+    prelude::*, div, img, px, rgb, rgba, Bounds, ClickEvent, Context, DispatchPhase,
+    FontWeight, Hitbox, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent,
+    ObjectFit, Pixels, Point as UiPoint, Window,
+};
 use std::path::PathBuf;
 
 use crate::{
