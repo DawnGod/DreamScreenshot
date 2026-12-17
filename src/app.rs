@@ -9,7 +9,7 @@ use crate::{
     capture,
     capture::MonitorInfo,
     image_document::{ImageDocument, ImageOrigin},
-    selection::{ImageViewport, Point as ImagePoint, Rect, SelectionRect},
+    selection::{ImageViewport, PixelRect, Point as ImagePoint, Rect, SelectionRect},
     ocr::{self, OcrResult},
 };
 
@@ -26,10 +26,16 @@ pub struct DreamScreenshotApp {
     ocr_result: Option<OcrResult>,
     ocr_languages: Vec<String>,
     ocr_language: String,
+    ocr_generation: u64,
     canvas_size: Option<(f64, f64)>,
 }
 
 impl DreamScreenshotApp {
+    fn clear_ocr_result(&mut self) {
+        self.ocr_generation = self.ocr_generation.wrapping_add(1);
+        self.ocr_result = None;
+    }
+
     fn refresh_monitors(&mut self, _: &ClickEvent, _: &mut Window, cx: &mut Context<Self>) {
         self.status = "正在枚举显示器…".into();
         cx.notify();
@@ -165,7 +171,7 @@ impl DreamScreenshotApp {
                 self.drag_start = None;
                 self.drag_current = None;
                 self.selection = None;
-                self.ocr_result = None;
+                self.clear_ocr_result();
                 self.canvas_size = None;
             }
             Err(error) => {
@@ -208,6 +214,7 @@ impl DreamScreenshotApp {
             self.drag_start = Some(point);
             self.drag_current = Some(point);
             self.selection = None;
+            self.clear_ocr_result();
             cx.notify();
         }
     }
@@ -219,18 +226,22 @@ impl DreamScreenshotApp {
         hitbox: &Hitbox,
         cx: &mut Context<Self>,
     ) {
-        if phase != DispatchPhase::Bubble || self.drag_start.is_none() {
+        if phase != DispatchPhase::Bubble {
+            return;
+        }
+
+        let bounds = hitbox.bounds;
+        self.canvas_size = Some((
+            f64::from(bounds.size.width),
+            f64::from(bounds.size.height),
+        ));
+        if self.drag_start.is_none() {
             return;
         }
 
         let Some(document) = self.active_document.as_ref() else {
             return;
         };
-        let bounds = hitbox.bounds;
-        self.canvas_size = Some((
-            f64::from(bounds.size.width),
-            f64::from(bounds.size.height),
-        ));
 
         if let Some(point) = image_point_at(
             event.position,
@@ -281,6 +292,7 @@ impl DreamScreenshotApp {
         self.selection = end.and_then(|end| {
             SelectionRect::from_points(start, end, document.width(), document.height())
         });
+        self.clear_ocr_result();
         self.status = if self.selection.is_some() {
             "已选择区域，可以裁剪或重新拖动。".into()
         } else {
@@ -293,6 +305,7 @@ impl DreamScreenshotApp {
         self.drag_start = None;
         self.drag_current = None;
         self.selection = None;
+        self.clear_ocr_result();
         self.status = "已取消选区。".into();
         cx.notify();
     }
@@ -306,7 +319,7 @@ impl DreamScreenshotApp {
     ) {
         if self.ocr_languages.iter().any(|installed| installed == &language) {
             self.ocr_language = language;
-            self.ocr_result = None;
+            self.clear_ocr_result();
             self.status = format!("OCR 语言已切换为 {}。", self.ocr_language);
             cx.notify();
         }
@@ -318,6 +331,8 @@ impl DreamScreenshotApp {
         };
         let selection = self.selection;
         let requested_language = self.ocr_language.clone();
+        self.clear_ocr_result();
+        let request_generation = self.ocr_generation;
         self.status = if selection.is_some() {
             "正在识别选区文字…".into()
         } else {
@@ -326,31 +341,52 @@ impl DreamScreenshotApp {
         cx.notify();
 
         cx.spawn(async move |this, cx| {
-            let result = cx.background_spawn(async move {
-                let languages = ocr::available_languages()?;
-                anyhow::ensure!(
-                    !languages.is_empty(),
-                    "没有检测到 Tesseract 语言包，请安装 eng、chi_sim 或 chi_tra"
-                );
-                let language = if languages.contains(&requested_language) {
-                    requested_language
-                } else if languages.iter().any(|item| item == "eng") {
-                    "eng".to_owned()
-                } else {
-                    languages[0].clone()
-                };
-                let target = match selection {
-                    Some(selection) => document.crop(selection)?,
-                    None => document,
-                };
-                let Some(path) = target.preview_path() else {
-                    anyhow::bail!("图像没有可供 OCR 使用的预览文件");
-                };
-                let recognized = ocr::recognize(path, &language)?;
-                Ok::<_, anyhow::Error>((recognized, languages, language))
-            }).await;
+            let result = cx
+                .background_spawn(async move {
+                    let languages = ocr::available_languages()?;
+                    anyhow::ensure!(
+                        !languages.is_empty(),
+                        "没有检测到 Tesseract 语言包，请安装 eng、chi_sim 或 chi_tra"
+                    );
+                    let language = if languages.contains(&requested_language) {
+                        requested_language
+                    } else if languages.iter().any(|item| item == "eng") {
+                        "eng".to_owned()
+                    } else {
+                        languages[0].clone()
+                    };
+
+                    let image_width = document.width();
+                    let image_height = document.height();
+                    let (target, offset_x, offset_y) = match selection {
+                        Some(selection) => {
+                            let crop = selection
+                                .to_pixels(image_width, image_height)
+                                .context("选区不包含有效的图像区域")?;
+                            let target = document.crop_pixels(crop)?;
+                            (target, crop.x, crop.y)
+                        }
+                        None => (document, 0, 0),
+                    };
+
+                    let Some(path) = target.preview_path() else {
+                        anyhow::bail!("图像没有可供 OCR 使用的预览文件");
+                    };
+                    let recognized = ocr::recognize(path, &language)?;
+                    let recognized = recognized.translate_and_clip(
+                        offset_x,
+                        offset_y,
+                        image_width,
+                        image_height,
+                    );
+                    Ok::<_, anyhow::Error>((recognized, languages, language))
+                })
+                .await;
 
             let _ = this.update(cx, |this, cx| {
+                if this.ocr_generation != request_generation {
+                    return;
+                }
                 match result {
                     Ok((result, languages, language)) => {
                         this.status = format!(
@@ -483,6 +519,41 @@ impl Render for DreamScreenshotApp {
                 })
             }
             _ => None,
+        };
+
+        let ocr_word_overlays = match (
+            self.ocr_result.as_ref(),
+            document.as_ref(),
+            self.canvas_size,
+        ) {
+            (Some(result), Some(document), Some((width, height))) => {
+                ImageViewport::contain(
+                    Rect {
+                        x: 0.0,
+                        y: 0.0,
+                        width,
+                        height,
+                    },
+                    document.width(),
+                    document.height(),
+                )
+                .map(|viewport| {
+                    result
+                        .words
+                        .iter()
+                        .filter_map(|word| {
+                            viewport.to_ui_rect(PixelRect {
+                                x: word.left,
+                                y: word.top,
+                                width: word.width,
+                                height: word.height,
+                            })
+                        })
+                        .collect::<Vec<_>>()
+                })
+                .unwrap_or_default()
+            }
+            _ => Vec::new(),
         };
 
         let selection_text = active_selection
@@ -657,7 +728,7 @@ impl Render for DreamScreenshotApp {
                                 .items_center()
                                 .gap(px(8.))
                                 .child(div().text_color(rgb(0xaeb5c2)).child("OCR 语言"))
-                                .children(self.ocr_languages.iter().map(|language| {
+                                .children(self.ocr_languages.iter().enumerate().map(|(index, language)| {
                                     let code = language.clone();
                                     let label = match language.as_str() {
                                         "eng" => "English",
@@ -666,7 +737,7 @@ impl Render for DreamScreenshotApp {
                                         _ => language.as_str(),
                                     }.to_owned();
                                     div()
-                                        .id(("ocr-language", code.clone()))
+                                        .id(("ocr-language", index as u32))
                                         .px(px(10.))
                                         .py(px(6.))
                                         .rounded(px(6.))
@@ -766,6 +837,18 @@ impl Render for DreamScreenshotApp {
                                         .bg(rgba(0x55d6be18)),
                                 )
                             })
+                            .children(ocr_word_overlays.iter().enumerate().map(|(index, rect)| {
+                                div()
+                                    .id(("ocr-word-box", index as u32))
+                                    .absolute()
+                                    .left(px(rect.x as f32))
+                                    .top(px(rect.y as f32))
+                                    .w(px(rect.width as f32))
+                                    .h(px(rect.height as f32))
+                                    .border_1()
+                                    .border_color(rgb(0x55d6be))
+                                    .bg(rgba(0x55d6be18))
+                            }))
                             .on_mouse_down_all({
                                 let view = cx.weak_entity();
                                 move |event, phase, hitbox, window, app| {
