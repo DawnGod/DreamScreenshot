@@ -6,8 +6,9 @@ Rust + GPUI desktop application for screenshot capture, OCR, image annotation, a
 
 The first implementation stage is focused on screenshot capture and the image-document workflow:
 
-- Enumerate connected displays and identify the OS-designated primary display.
-- Capture the primary display, a display by its current enumeration index, or all connected displays.
+- Enumerate connected displays, show each display's name and resolution, and identify the OS-designated primary display.
+- Refresh the display list, select a connected display in the UI, and capture that display; the primary-display shortcut remains available.
+- Capture a display by its current enumeration index or capture all connected displays through the capture service.
 - Import local images through GPUI's native path prompt.
 - Keep captured, imported, and cropped images in a shared `ImageDocument` model with managed preview-file lifetimes.
 - Convert pointer positions through a contain-fit viewport into source-image pixel coordinates.
