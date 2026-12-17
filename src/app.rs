@@ -514,10 +514,13 @@ impl DreamScreenshotApp {
                     }
                     self.status = "已更新所选文字标注。".into();
                 } else {
+                    let text_width = estimated_text_width(&text, 24.0);
+                    let max_x = (f64::from(document.width()) - f64::from(text_width)).max(0.0);
+                    let max_y = (f64::from(document.height()) - 36.0).max(0.0);
                     let annotation = Annotation::new(
                         AnnotationKind::Text {
-                            x: image_point.x as f32,
-                            y: image_point.y as f32,
+                            x: image_point.x.min(max_x) as f32,
+                            y: image_point.y.min(max_y) as f32,
                             text,
                             font_size: 24.0,
                         },
@@ -541,6 +544,8 @@ impl DreamScreenshotApp {
             .find(|annotation| annotation_hit_test(annotation, image_point))
         {
             self.selected_annotation = Some(annotation.id);
+            self.annotation_color = annotation.color.clone();
+            self.annotation_stroke_width = annotation.stroke_width;
             self.annotation_move = Some(AnnotationMoveState {
                 id: annotation.id,
                 start: image_point,
