@@ -15,9 +15,9 @@ The first implementation stage is focused on screenshot capture and the image-do
 - Drag to select a region, preview its bounds, crop it in a background task, and continue with the derived image document.
 - Bound image import dimensions and decoder allocation.
 
-The initial OCR workflow is now connected to the image UI: it can recognize either the current selection or the full image through local Tesseract and display extracted text. TSV word boxes and confidence are parsed by the OCR service. The service discovers installed Tesseract language packs and the UI allows switching between installed languages; drawing word-box overlays and richer result editing remain follow-up work. The repository also contains serializable annotation primitives, SQLite clipboard history, and text/bitmap clipboard access, whose full user-facing workflows are still pending.
+The initial OCR workflow is connected to the image UI: it can recognize either the current selection or the full image through local Tesseract and display extracted text. TSV word boxes and confidence are parsed by the OCR service. The service discovers installed Tesseract language packs and the UI allows switching between installed languages. Word-box geometry is translated back into source-image coordinates for selection OCR, clipped to image bounds, and rendered through the same contain-fit viewport as the image. Clicking a word box selects it and allows copying that word to the system clipboard; stale results are discarded when the image, selection, or OCR language changes.
 
-HTML, RTF, file-list clipboard flavors, OCR overlay rendering, annotation editing, and background clipboard watching remain follow-up tasks. The database model is designed to accommodate additional MIME types.
+The repository also contains serializable annotation primitives, SQLite clipboard history, and text/bitmap clipboard access, whose full user-facing workflows are still pending. HTML, RTF, file-list clipboard flavors, annotation editing, and background clipboard watching remain follow-up tasks. The database model is designed to accommodate additional MIME types.
 
 ## Requirements
 
