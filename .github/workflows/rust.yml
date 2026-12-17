@@ -7,7 +7,7 @@ on:
     branches: [main]
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
   check:
@@ -27,20 +27,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y build-essential pkg-config libfontconfig-dev libwayland-dev libxkbcommon-dev libxcb1-dev libxkbcommon-x11-dev libvulkan1 libclang-dev libxrandr-dev libdbus-1-dev libpipewire-0.3-dev libegl-dev
-      - name: Format Rust sources
-        run: cargo fmt --all
-      - name: Commit formatting changes on branch pushes
-        if: github.event_name == 'push' && matrix.os == 'windows-latest'
-        shell: bash
-        run: |
-          if ! git diff --quiet; then
-            git config user.name "github-actions[bot]"
-            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-            git add -- '*.rs'
-            git commit -m "Apply rustfmt [skip ci]"
-            git push
-          fi
-      - name: Check formatting
+      - name: Check Rust formatting
         run: cargo fmt --all -- --check
       - name: Run tests
         run: cargo test --all-targets
