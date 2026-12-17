@@ -10,8 +10,8 @@ anyhow = "1"
 arboard = "3.6"
 chrono = { version = "0.4", features = ["serde"] }
 dirs = "6"
-gpui = "0.2.2"
-gpui_platform = { version = "0.2.2", features = ["font-kit", "wayland", "x11"] }
+gpui = "0.3.0"
+gpui_platform = { version = "0.3.0", features = ["font-kit", "wayland", "x11"] }
 image = { version = "0.25", features = ["png", "jpeg", "webp"] }
 rusqlite = { version = "0.37", features = ["bundled", "chrono"] }
 serde = { version = "1", features = ["derive"] }
