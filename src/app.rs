@@ -1,9 +1,13 @@
-use gpui::{prelude::*, *};
+use gpui::{
+    prelude::*, Bounds, ClickEvent, DispatchPhase, Hitbox, MouseButton, MouseDownEvent,
+    MouseMoveEvent, MouseUpEvent, Pixels, Point as UiPoint, Window, WindowOptions, Context,
+};
 use std::path::PathBuf;
 
 use crate::{
     capture,
     image_document::{ImageDocument, ImageOrigin},
+    selection::{ImageViewport, Point as ImagePoint, Rect, SelectionRect},
 };
 
 #[derive(Default)]
@@ -11,6 +15,10 @@ pub struct DreamScreenshotApp {
     selected_tab: usize,
     active_document: Option<ImageDocument>,
     status: String,
+    drag_start: Option<ImagePoint>,
+    drag_current: Option<ImagePoint>,
+    selection: Option<SelectionRect>,
+    canvas_size: Option<(f64, f64)>,
 }
 
 impl DreamScreenshotApp {
@@ -35,7 +43,7 @@ impl DreamScreenshotApp {
     }
 
     fn choose_image(&mut self, _: &ClickEvent, _: &mut Window, cx: &mut Context<Self>) {
-        let receiver = cx.prompt_for_paths(PathPromptOptions {
+        let receiver = cx.prompt_for_paths(gpui::PathPromptOptions {
             files: true,
             directories: false,
             multiple: false,
@@ -73,27 +81,208 @@ impl DreamScreenshotApp {
             Ok(document) => {
                 self.status = format!("{success} · {} × {}", document.width(), document.height());
                 self.active_document = Some(document);
+                self.drag_start = None;
+                self.drag_current = None;
+                self.selection = None;
+                self.canvas_size = None;
             }
             Err(error) => {
                 self.status = format!("操作失败：{error:#}");
             }
         }
     }
+
+    fn begin_selection(
+        &mut self,
+        event: &MouseDownEvent,
+        phase: DispatchPhase,
+        hitbox: &Hitbox,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if phase != DispatchPhase::Bubble
+            || event.button != MouseButton::Left
+            || !hitbox.is_hovered(window)
+        {
+            return;
+        }
+
+        let Some(document) = self.active_document.as_ref() else {
+            return;
+        };
+        let bounds = hitbox.bounds;
+        self.canvas_size = Some((
+            f64::from(bounds.size.width),
+            f64::from(bounds.size.height),
+        ));
+
+        if let Some(point) = image_point_at(
+            event.position,
+            bounds,
+            document.width(),
+            document.height(),
+            false,
+        ) {
+            self.drag_start = Some(point);
+            self.drag_current = Some(point);
+            self.selection = None;
+            cx.notify();
+        }
+    }
+
+    fn update_selection_drag(
+        &mut self,
+        event: &MouseMoveEvent,
+        phase: DispatchPhase,
+        hitbox: &Hitbox,
+        cx: &mut Context<Self>,
+    ) {
+        if phase != DispatchPhase::Bubble || self.drag_start.is_none() {
+            return;
+        }
+
+        let Some(document) = self.active_document.as_ref() else {
+            return;
+        };
+        let bounds = hitbox.bounds;
+        self.canvas_size = Some((
+            f64::from(bounds.size.width),
+            f64::from(bounds.size.height),
+        ));
+
+        if let Some(point) = image_point_at(
+            event.position,
+            bounds,
+            document.width(),
+            document.height(),
+            true,
+        ) {
+            self.drag_current = Some(point);
+            cx.notify();
+        }
+    }
+
+    fn finish_selection_drag(
+        &mut self,
+        event: &MouseUpEvent,
+        phase: DispatchPhase,
+        hitbox: &Hitbox,
+        cx: &mut Context<Self>,
+    ) {
+        if phase != DispatchPhase::Bubble || event.button != MouseButton::Left {
+            return;
+        }
+
+        let Some(start) = self.drag_start.take() else {
+            return;
+        };
+        let Some(document) = self.active_document.as_ref() else {
+            self.drag_current = None;
+            return;
+        };
+
+        let bounds = hitbox.bounds;
+        self.canvas_size = Some((
+            f64::from(bounds.size.width),
+            f64::from(bounds.size.height),
+        ));
+        let end = image_point_at(
+            event.position,
+            bounds,
+            document.width(),
+            document.height(),
+            true,
+        )
+        .or(self.drag_current);
+
+        self.drag_current = None;
+        self.selection = end.and_then(|end| {
+            SelectionRect::from_points(start, end, document.width(), document.height())
+        });
+        self.status = if self.selection.is_some() {
+            "已选择区域，可以裁剪或重新拖动。".into()
+        } else {
+            "选区太小，请拖动更大的区域。".into()
+        };
+        cx.notify();
+    }
+
+    fn cancel_selection(&mut self, _: &ClickEvent, _: &mut Window, cx: &mut Context<Self>) {
+        self.drag_start = None;
+        self.drag_current = None;
+        self.selection = None;
+        self.status = "已取消选区。".into();
+        cx.notify();
+    }
+
+    fn crop_selection(&mut self, _: &ClickEvent, _: &mut Window, cx: &mut Context<Self>) {
+        let (Some(document), Some(selection)) =
+            (self.active_document.clone(), self.selection.take())
+        else {
+            return;
+        };
+
+        self.status = "正在裁剪图片…".into();
+        cx.notify();
+
+        cx.spawn(async move |this, cx| {
+            let result = cx
+                .background_spawn(async move { document.crop(selection) })
+                .await;
+
+            let _ = this.update(cx, |this, cx| {
+                this.set_document_result(result, "裁剪完成");
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+}
+
+fn image_point_at(
+    position: UiPoint<Pixels>,
+    bounds: Bounds<Pixels>,
+    image_width: u32,
+    image_height: u32,
+    clamp_to_image: bool,
+) -> Option<ImagePoint> {
+    let width = f64::from(bounds.size.width);
+    let height = f64::from(bounds.size.height);
+    let viewport = ImageViewport::contain(
+        Rect {
+            x: 0.0,
+            y: 0.0,
+            width,
+            height,
+        },
+        image_width,
+        image_height,
+    )?;
+
+    let mut local = ImagePoint {
+        x: f64::from(position.x - bounds.origin.x),
+        y: f64::from(position.y - bounds.origin.y),
+    };
+
+    if clamp_to_image {
+        local.x = local.x.clamp(viewport.content.x, viewport.content.right());
+        local.y = local.y.clamp(viewport.content.y, viewport.content.bottom());
+    }
+
+    viewport.to_image_point(local)
 }
 
 impl Render for DreamScreenshotApp {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let tabs = ["截图与 OCR", "剪贴板历史", "设置"];
-        let preview = self
-            .active_document
+        let document = self.active_document.clone();
+        let preview = document
             .as_ref()
             .and_then(|document| document.preview_path().map(|path| path.to_path_buf()));
-        let dimensions = self
-            .active_document
+        let dimensions = document
             .as_ref()
             .map(|document| format!("{} × {} px", document.width(), document.height()));
-        let origin = self
-            .active_document
+        let origin = document
             .as_ref()
             .map(|document| match &document.origin {
                 ImageOrigin::File { path } => format!("文件：{}", path.display()),
@@ -102,6 +291,51 @@ impl Render for DreamScreenshotApp {
                 }
                 ImageOrigin::Derived { parent_id } => format!("裁剪结果 · 来源 {parent_id}"),
             });
+
+        let active_selection = self.selection.or_else(|| {
+            let (Some(start), Some(end), Some(document)) = (
+                self.drag_start,
+                self.drag_current,
+                document.as_ref(),
+            ) else {
+                return None;
+            };
+            SelectionRect::from_points(start, end, document.width(), document.height())
+        });
+
+        let selection_overlay = match (
+            active_selection,
+            document.as_ref(),
+            self.canvas_size,
+        ) {
+            (Some(selection), Some(document), Some((width, height))) => {
+                ImageViewport::contain(
+                    Rect { x: 0.0, y: 0.0, width, height },
+                    document.width(),
+                    document.height(),
+                )
+                .map(|viewport| {
+                    let rect = selection.rect;
+                    (
+                        viewport.content.x + rect.x * viewport.scale,
+                        viewport.content.y + rect.y * viewport.scale,
+                        rect.width * viewport.scale,
+                        rect.height * viewport.scale,
+                    )
+                })
+            }
+            _ => None,
+        };
+
+        let selection_text = active_selection
+            .and_then(|selection| selection.to_pixels(
+                document.as_ref()?.width(),
+                document.as_ref()?.height(),
+            ))
+            .map(|rect| format!(
+                "选区：X {} · Y {} · {} × {} px",
+                rect.x, rect.y, rect.width, rect.height
+            ));
 
         div()
             .flex()
@@ -163,9 +397,7 @@ impl Render for DreamScreenshotApp {
                             .child(match self.selected_tab {
                                 1 => "剪贴板历史将在后续阶段接入。",
                                 2 => "应用设置将在后续阶段接入。",
-                                _ => {
-                                    "捕获主显示器，或导入本地图片。图像文档统一使用源图片像素坐标。"
-                                }
+                                _ => "在图片上按住鼠标左键拖动即可框选区域。选区坐标始终对应原图像素。",
                             }),
                     )
                     .child(
@@ -195,10 +427,37 @@ impl Render for DreamScreenshotApp {
                                     .cursor_pointer()
                                     .on_click(cx.listener(Self::choose_image))
                                     .child("导入图片"),
-                            ),
+                            )
+                            .when(self.selection.is_some(), |row| {
+                                row.child(
+                                    div()
+                                        .id("crop-selection")
+                                        .px(px(14.))
+                                        .py(px(9.))
+                                        .rounded(px(8.))
+                                        .bg(rgb(0x276749))
+                                        .text_color(rgb(0xffffff))
+                                        .cursor_pointer()
+                                        .on_click(cx.listener(Self::crop_selection))
+                                        .child("裁剪选区"),
+                                )
+                                .child(
+                                    div()
+                                        .id("cancel-selection")
+                                        .px(px(14.))
+                                        .py(px(9.))
+                                        .rounded(px(8.))
+                                        .bg(rgb(0x303640))
+                                        .text_color(rgb(0xffffff))
+                                        .cursor_pointer()
+                                        .on_click(cx.listener(Self::cancel_selection))
+                                        .child("取消选区"),
+                                )
+                            }),
                     )
                     .child(
                         div()
+                            .relative()
                             .flex_1()
                             .w_full()
                             .min_h(px(280.))
@@ -210,13 +469,35 @@ impl Render for DreamScreenshotApp {
                             .items_center()
                             .justify_center()
                             .when_some(preview, |container, path| {
-                                container
-                                    .child(img(path).size_full().object_fit(ObjectFit::Contain))
+                                container.child(
+                                    img(path)
+                                        .size_full()
+                                        .object_fit(ObjectFit::Contain),
+                                )
                             })
                             .when(self.active_document.is_none(), |container| {
-                                container
-                                    .child(div().text_color(rgb(0x7f8999)).child("尚未打开图片"))
-                            }),
+                                container.child(
+                                    div()
+                                        .text_color(rgb(0x7f8999))
+                                        .child("尚未打开图片"),
+                                )
+                            })
+                            .when_some(selection_overlay, |container, (x, y, width, height)| {
+                                container.child(
+                                    div()
+                                        .absolute()
+                                        .left(px(x as f32))
+                                        .top(px(y as f32))
+                                        .w(px(width as f32))
+                                        .h(px(height as f32))
+                                        .border_2()
+                                        .border_color(rgb(0x55d6be))
+                                        .bg(rgba(0x55d6be18)),
+                                )
+                            })
+                            .on_mouse_down_all(cx.listener(Self::begin_selection))
+                            .on_mouse_move_all(cx.listener(Self::update_selection_drag))
+                            .on_mouse_up_all(cx.listener(Self::finish_selection_drag)),
                     )
                     .child(
                         div()
@@ -228,6 +509,9 @@ impl Render for DreamScreenshotApp {
                                     .text_color(rgb(0xb9c3d2))
                                     .child(dimensions.unwrap_or_else(|| "未加载图像".into())),
                             )
+                            .when_some(selection_text, |row, text| {
+                                row.child(div().text_color(rgb(0x55d6be)).child(text))
+                            })
                             .child(
                                 div()
                                     .text_size(px(12.))
