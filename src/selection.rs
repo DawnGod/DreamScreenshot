@@ -35,6 +35,47 @@ pub struct PixelRect {
     pub height: u32,
 }
 
+impl PixelRect {
+    /// Clips a pixel rectangle to image bounds without overflowing u32 edges.
+    pub fn clipped_to(self, image_width: u32, image_height: u32) -> Option<Self> {
+        self.translated_and_clipped(0, 0, image_width, image_height)
+    }
+
+    /// Translates a rectangle (for example, from a cropped OCR image) into
+    /// source-image coordinates and clips it to the source image bounds.
+    pub fn translated_and_clipped(
+        self,
+        offset_x: u32,
+        offset_y: u32,
+        image_width: u32,
+        image_height: u32,
+    ) -> Option<Self> {
+        if self.width == 0 || self.height == 0 || image_width == 0 || image_height == 0 {
+            return None;
+        }
+
+        let left = u64::from(self.x) + u64::from(offset_x);
+        let top = u64::from(self.y) + u64::from(offset_y);
+        let right = left + u64::from(self.width);
+        let bottom = top + u64::from(self.height);
+
+        let left = left.min(u64::from(image_width));
+        let top = top.min(u64::from(image_height));
+        let right = right.min(u64::from(image_width));
+        let bottom = bottom.min(u64::from(image_height));
+        if right <= left || bottom <= top {
+            return None;
+        }
+
+        Some(Self {
+            x: left as u32,
+            y: top as u32,
+            width: (right - left) as u32,
+            height: (bottom - top) as u32,
+        })
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct SelectionRect {
     pub rect: Rect,
@@ -169,6 +210,19 @@ impl ImageViewport {
         })
     }
 
+    /// Converts a source-image pixel rectangle into viewport-local UI units.
+    /// Rectangles are clipped first so malformed OCR geometry cannot extend
+    /// beyond the image or its contain-fitted content area.
+    pub fn to_ui_rect(self, rect: PixelRect) -> Option<Rect> {
+        let rect = rect.clipped_to(self.image_width, self.image_height)?;
+        Some(Rect {
+            x: self.content.x + f64::from(rect.x) * self.scale,
+            y: self.content.y + f64::from(rect.y) * self.scale,
+            width: f64::from(rect.width) * self.scale,
+            height: f64::from(rect.height) * self.scale,
+        })
+    }
+
     /// Converts a UI-space pointer position into source-image pixels.
     /// Returns None for clicks in the letterboxed area.
     pub fn to_image_point(self, point: Point) -> Option<Point> {
@@ -288,6 +342,81 @@ mod tests {
         assert_eq!(
             viewport.to_image_point(Point { x: 200.0, y: 200.0 }),
             Some(Point { x: 400.0, y: 200.0 })
+        );
+    }
+
+    #[test]
+    fn pixel_rect_clips_to_image_bounds() {
+        assert_eq!(
+            PixelRect {
+                x: 95,
+                y: 95,
+                width: 10,
+                height: 12,
+            }
+            .clipped_to(100, 100),
+            Some(PixelRect {
+                x: 95,
+                y: 95,
+                width: 5,
+                height: 5,
+            })
+        );
+        assert!(PixelRect {
+            x: u32::MAX,
+            y: 0,
+            width: 1,
+            height: 1,
+        }
+        .clipped_to(100, 100)
+        .is_none());
+    }
+
+    #[test]
+    fn translated_pixel_rect_is_clipped_to_source_image() {
+        assert_eq!(
+            PixelRect {
+                x: 8,
+                y: 5,
+                width: 10,
+                height: 10,
+            }
+            .translated_and_clipped(90, 80, 100, 100),
+            Some(PixelRect {
+                x: 98,
+                y: 85,
+                width: 2,
+                height: 10,
+            })
+        );
+    }
+
+    #[test]
+    fn viewport_maps_pixel_rects_through_contain_scale_and_offset() {
+        let viewport = ImageViewport::contain(
+            Rect {
+                x: 0.0,
+                y: 0.0,
+                width: 400.0,
+                height: 400.0,
+            },
+            800,
+            400,
+        )
+        .unwrap();
+        assert_eq!(
+            viewport.to_ui_rect(PixelRect {
+                x: 100,
+                y: 40,
+                width: 200,
+                height: 20,
+            }),
+            Some(Rect {
+                x: 50.0,
+                y: 120.0,
+                width: 100.0,
+                height: 10.0,
+            })
         );
     }
 
