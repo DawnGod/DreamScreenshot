@@ -32,6 +32,7 @@ fn main() {
                 KeyBinding::new("ctrl-c", app::CopyImage, Some("DreamScreenshot")),
                 KeyBinding::new("ctrl-s", app::SaveImage, Some("DreamScreenshot")),
                 KeyBinding::new("ctrl-t", app::PinImage, Some("DreamScreenshot")),
+                KeyBinding::new("f3", app::PasteImage, Some("DreamScreenshot")),
                 KeyBinding::new("f1", app::StartCapture, Some("DreamScreenshot")),
                 KeyBinding::new("escape", capture_overlay::CancelCapture, Some("DreamScreenshotCaptureOverlay")),
                 KeyBinding::new("enter", capture_overlay::ConfirmCapture, Some("DreamScreenshotCaptureOverlay")),

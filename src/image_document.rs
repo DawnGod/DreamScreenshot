@@ -25,6 +25,9 @@ pub enum ImageOrigin {
         monitor_name: String,
         captured_at: DateTime<Utc>,
     },
+    Clipboard {
+        captured_at: DateTime<Utc>,
+    },
     Derived {
         parent_id: Uuid,
     },
@@ -77,6 +80,18 @@ impl ImageDocument {
         })
     }
 
+    pub fn from_clipboard(image: DynamicImage) -> Result<Self> {
+        let preview_file = write_preview(&image)?;
+        Ok(Self {
+            id: Uuid::new_v4(),
+            origin: ImageOrigin::Clipboard {
+                captured_at: Utc::now(),
+            },
+            image: Arc::new(image),
+            preview_file: Some(Arc::new(preview_file)),
+        })
+    }
+
     fn new(image: DynamicImage, origin: ImageOrigin) -> Self {
         Self {
             id: Uuid::new_v4(),
@@ -104,7 +119,9 @@ impl ImageDocument {
             .map(|file| file.path())
             .or_else(|| match &self.origin {
                 ImageOrigin::File { path } => Some(path.as_path()),
-                ImageOrigin::ScreenCapture { .. } | ImageOrigin::Derived { .. } => None,
+                ImageOrigin::ScreenCapture { .. }
+                | ImageOrigin::Clipboard { .. }
+                | ImageOrigin::Derived { .. } => None,
             })
     }
 
@@ -246,6 +263,15 @@ mod tests {
         assert!(path.exists());
         let decoded = image::open(path).unwrap();
         assert_eq!((decoded.width(), decoded.height()), (12, 7));
+    }
+
+    #[test]
+    fn clipboard_document_owns_a_stable_preview() {
+        let document =
+            ImageDocument::from_clipboard(DynamicImage::new_rgba8(17, 9)).unwrap();
+        assert_eq!((document.width(), document.height()), (17, 9));
+        assert!(document.preview_path().unwrap().exists());
+        assert!(matches!(document.origin, ImageOrigin::Clipboard { .. }));
     }
 
     #[test]

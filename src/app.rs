@@ -22,7 +22,7 @@ use crate::{
 
 use std::time::Duration;
 
-gpui::actions!(image_actions, [CopyImage, SaveImage, PinImage, StartCapture]);
+gpui::actions!(image_actions, [CopyImage, SaveImage, PinImage, PasteImage, StartCapture]);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 enum AnnotationTool {
@@ -1102,6 +1102,42 @@ impl DreamScreenshotApp {
         .detach();
     }
 
+    fn paste_clipboard_image(&mut self, cx: &mut Context<Self>) {
+        self.status = "正在读取系统剪贴板图像…".into();
+        cx.notify();
+
+        cx.spawn(async move |this, cx| {
+            let result = cx
+                .background_spawn(async move {
+                    crate::clipboard::read_image()?
+                        .map(ImageDocument::from_clipboard)
+                        .transpose()
+                })
+                .await;
+
+            let _ = this.update(cx, |this, cx| {
+                match result {
+                    Ok(Some(document)) => match pin_window::open(document, cx) {
+                        Ok(()) => {
+                            this.status = "已将剪贴板图像贴到屏幕。滚轮缩放，贴图工具条可调整透明度。".into();
+                        }
+                        Err(error) => {
+                            this.status = format!("创建剪贴板贴图失败：{error:#}");
+                        }
+                    },
+                    Ok(None) => {
+                        this.status = "系统剪贴板中没有可用的图像。".into();
+                    }
+                    Err(error) => {
+                        this.status = format!("读取剪贴板图像失败：{error:#}");
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
     fn pin_current_image(&mut self, cx: &mut Context<Self>) {
         match self.output_document() {
             Ok(document) => match pin_window::open(document, cx) {
@@ -1789,6 +1825,9 @@ impl Render for DreamScreenshotApp {
             .on_action(cx.listener(|this, _: &PinImage, _window, cx| {
                 this.pin_current_image(cx);
             }))
+            .on_action(cx.listener(|this, _: &PasteImage, _window, cx| {
+                this.paste_clipboard_image(cx);
+            }))
             .bg(rgb(0x17191f))
             .text_color(rgb(0xe8eaf0))
             .child(
@@ -2127,6 +2166,18 @@ impl Render for DreamScreenshotApp {
                                         .child("复制所选文字"),
                                 )
                             })
+                            .child(
+                                div()
+                                    .id("paste-clipboard-image")
+                                    .px(px(14.))
+                                    .py(px(9.))
+                                    .rounded(px(8.))
+                                    .bg(rgb(0x8a6d2f))
+                                    .text_color(rgb(0xffffff))
+                                    .cursor_pointer()
+                                    .on_click(cx.listener(|this, _, _, cx| this.paste_clipboard_image(cx)))
+                                    .child("F3 贴出剪贴板图像"),
+                            )
                             .child(
                                 div()
                                     .id("import-image")

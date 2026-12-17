@@ -1,6 +1,6 @@
 use anyhow::{Context as _, Result};
 use gpui::{
-    div, img, point, prelude::*, px, rgb, size, Bounds, Context, ObjectFit, Render, Window,
+    div, img, point, prelude::*, px, rgb, size, Bounds, Context, ObjectFit, Render, ScrollWheelEvent, Window,
     WindowBounds, WindowKind, WindowOptions,
 };
 use std::path::PathBuf;
@@ -11,17 +11,146 @@ struct PinnedImageWindow {
     // Keep the document alive so generated preview files are not deleted.
     _document: ImageDocument,
     preview_path: PathBuf,
+    scale: f32,
+    opacity: f32,
 }
 
 impl Render for PinnedImageWindow {
-    fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+    fn change_opacity(&mut self, delta: f32, cx: &mut Context<Self>) {
+        self.opacity = (self.opacity + delta).clamp(0.15, 1.0);
+        cx.notify();
+    }
+
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let preview = self.preview_path.clone();
+        let scale = self.scale;
+        let opacity = self.opacity;
+
         div()
             .size_full()
+            .relative()
             .bg(rgb(0x111318))
             .child(
-                img(self.preview_path.clone())
+                div()
                     .size_full()
-                    .object_fit(ObjectFit::Contain),
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .overflow_hidden()
+                    .on_scroll_wheel(cx.listener(|this, event: &ScrollWheelEvent, _window, cx| {
+                        let delta = event.delta.pixel_delta(px(16.0)).y;
+                        if delta < px(0.0) {
+                            this.scale = (this.scale * 1.12).min(5.0);
+                        } else if delta > px(0.0) {
+                            this.scale = (this.scale / 1.12).max(0.25);
+                        }
+                        cx.notify();
+                    }))
+                    .child(
+                        img(preview)
+                            .size_full()
+                            .object_fit(ObjectFit::Contain)
+                            .scale(scale)
+                            .opacity(opacity),
+                    ),
+            )
+            .child(
+                div()
+                    .absolute()
+                    .left(px(8.0))
+                    .right(px(8.0))
+                    .bottom(px(8.0))
+                    .h(px(38.0))
+                    .px(px(8.0))
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .rounded(px(7.0))
+                    .bg(gpui::rgba(0x17191fe8))
+                    .text_color(rgb(0xffffff))
+                    .child(
+                        div()
+                            .flex()
+                            .gap(px(6.0))
+                            .child(
+                                div()
+                                    .id("pin-zoom-out")
+                                    .px(px(8.0))
+                                    .py(px(5.0))
+                                    .rounded(px(5.0))
+                                    .bg(rgb(0x343b48))
+                                    .cursor_pointer()
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.scale = (this.scale / 1.12).max(0.25);
+                                        cx.notify();
+                                    }))
+                                    .child("−"),
+                            )
+                            .child(
+                                div()
+                                    .id("pin-zoom-in")
+                                    .px(px(8.0))
+                                    .py(px(5.0))
+                                    .rounded(px(5.0))
+                                    .bg(rgb(0x343b48))
+                                    .cursor_pointer()
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.scale = (this.scale * 1.12).min(5.0);
+                                        cx.notify();
+                                    }))
+                                    .child("+"),
+                            )
+                            .child(
+                                div()
+                                    .id("pin-zoom-reset")
+                                    .px(px(8.0))
+                                    .py(px(5.0))
+                                    .rounded(px(5.0))
+                                    .bg(rgb(0x343b48))
+                                    .cursor_pointer()
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.scale = 1.0;
+                                        cx.notify();
+                                    }))
+                                    .child("重置"),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .gap(px(6.0))
+                            .child(
+                                div()
+                                    .id("pin-opacity-down")
+                                    .px(px(8.0))
+                                    .py(px(5.0))
+                                    .rounded(px(5.0))
+                                    .bg(rgb(0x343b48))
+                                    .cursor_pointer()
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.change_opacity(-0.1, cx);
+                                    }))
+                                    .child("透明 −"),
+                            )
+                            .child(
+                                div()
+                                    .text_size(px(11.0))
+                                    .child(format!("{:.0}%", opacity * 100.0)),
+                            )
+                            .child(
+                                div()
+                                    .id("pin-opacity-up")
+                                    .px(px(8.0))
+                                    .py(px(5.0))
+                                    .rounded(px(5.0))
+                                    .bg(rgb(0x343b48))
+                                    .cursor_pointer()
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.change_opacity(0.1, cx);
+                                    }))
+                                    .child("透明 +"),
+                            ),
+                    ),
             )
     }
 }
@@ -56,6 +185,8 @@ pub fn open<T: 'static>(document: ImageDocument, cx: &mut Context<T>) -> Result<
             cx.new(|_| PinnedImageWindow {
                 _document: document,
                 preview_path,
+                scale: 1.0,
+                opacity: 1.0,
             })
         },
     )?;
