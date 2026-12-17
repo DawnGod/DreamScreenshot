@@ -69,3 +69,41 @@ pub fn parse_tsv(tsv: &str) -> Result<OcrResult> {
         .join(" ");
     Ok(OcrResult { text, words })
 }
+
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_word_rows_and_joins_text() {
+        let tsv = concat!(
+            "level\\tpage_num\\tblock_num\\tpar_num\\tline_num\\tword_num\\tleft\\ttop\\twidth\\theight\\tconf\\ttext\\n",
+            "5\\t1\\t1\\t1\\t1\\t1\\t12\\t24\\t80\\t18\\t96.5\\tHello\\n",
+            "5\\t1\\t1\\t1\\t1\\t2\\t100\\t24\\t52\\t18\\t88.0\\tworld\\n"
+        );
+        let result = parse_tsv(tsv).unwrap();
+
+        assert_eq!(result.text, "Hello world");
+        assert_eq!(result.words.len(), 2);
+        assert_eq!(result.words[0].left, 12);
+        assert_eq!(result.words[0].top, 24);
+        assert_eq!(result.words[0].width, 80);
+        assert_eq!(result.words[0].height, 18);
+        assert!((result.words[0].confidence - 0.965).abs() < 0.001);
+    }
+
+    #[test]
+    fn ignores_non_word_rows_and_low_confidence_rows() {
+        let tsv = concat!(
+            "level\\tpage_num\\tblock_num\\tpar_num\\tline_num\\tword_num\\tleft\\ttop\\twidth\\theight\\tconf\\ttext\\n",
+            "4\\t1\\t1\\t1\\t1\\t0\\t0\\t0\\t200\\t20\\t-1\\t\\n",
+            "5\\t1\\t1\\t1\\t1\\t1\\t0\\t0\\t20\\t20\\t-1\\tnoise\\n",
+            "5\\t1\\t1\\t1\\t1\\t2\\t2\\t3\\t30\\t12\\t75.0\\tvalid\\n"
+        );
+        let result = parse_tsv(tsv).unwrap();
+
+        assert_eq!(result.text, "valid");
+        assert_eq!(result.words.len(), 1);
+    }
+}
