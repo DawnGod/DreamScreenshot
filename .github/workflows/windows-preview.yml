@@ -15,7 +15,7 @@ permissions:
   contents: write
 
 concurrency:
-  group: windows-preview-\${{ github.ref }}
+  group: windows-preview-${{ github.ref }}
   cancel-in-progress: false
 
 jobs:
@@ -71,11 +71,11 @@ jobs:
         if: github.event_name == 'push'
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: windows-preview-\${{ github.run_number }}
-          target_commitish: \${{ github.sha }}
-          name: Windows Preview #\${{ github.run_number }}
+          tag_name: windows-preview-${{ github.run_number }}
+          target_commitish: ${{ github.sha }}
+          name: "Windows Preview #${{ github.run_number }}"
           body: |
-            Windows x64 preview build from commit \${{ github.sha }}.
+            Windows x64 preview build from commit ${{ github.sha }}.
 
             This is a preview build for reviewing the current screenshot and annotation workflow.
             It is not a stable release.
