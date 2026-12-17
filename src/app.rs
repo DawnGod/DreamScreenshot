@@ -40,6 +40,15 @@ impl AnnotationTool {
     }
 }
 
+#[derive(Clone)]
+struct AnnotationMoveState {
+    id: Uuid,
+    start: ImagePoint,
+    original: Annotation,
+    history_before: Vec<Annotation>,
+    changed: bool,
+}
+
 #[derive(Default)]
 pub struct DreamScreenshotApp {
     selected_tab: usize,
@@ -64,6 +73,7 @@ pub struct DreamScreenshotApp {
     annotation_current: Option<ImagePoint>,
     annotation_freehand_points: Vec<AnnotationPoint>,
     selected_annotation: Option<Uuid>,
+    annotation_move: Option<AnnotationMoveState>,
     annotation_text_entry: Option<gpui::Entity<AnnotationTextEntry>>,
     canvas_size: Option<(f64, f64)>,
 }
@@ -90,11 +100,15 @@ impl DreamScreenshotApp {
         }
     }
 
-    fn record_annotation_undo(&mut self) {
+    fn push_annotation_undo_snapshot(&mut self, snapshot: Vec<Annotation>) {
         if self.annotation_history.len() == 50 {
             self.annotation_history.remove(0);
         }
-        self.annotation_history.push(self.annotations.clone());
+        self.annotation_history.push(snapshot);
+    }
+
+    fn record_annotation_undo(&mut self) {
+        self.push_annotation_undo_snapshot(self.annotations.clone());
     }
 
     fn add_annotation(&mut self, annotation: Annotation) {
@@ -119,10 +133,11 @@ impl DreamScreenshotApp {
         self.annotation_start = None;
         self.annotation_current = None;
         self.annotation_freehand_points.clear();
+        self.annotation_move = None;
         self.drag_start = None;
         self.drag_current = None;
         self.status = match tool {
-            AnnotationTool::Select => "选择工具：点击标注可选中，拖动图片可创建 OCR 选区。".into(),
+            AnnotationTool::Select => "选择工具：点击并拖动标注可移动；拖动空白区域可框选 OCR 选区。".into(),
             AnnotationTool::Rectangle => "矩形工具：在图片上拖动以绘制矩形。".into(),
             AnnotationTool::Arrow => "箭头工具：从起点拖到终点以绘制箭头。".into(),
             AnnotationTool::Freehand => "画笔工具：按住鼠标左键自由绘制。".into(),
@@ -139,6 +154,37 @@ impl DreamScreenshotApp {
         cx: &mut Context<Self>,
     ) {
         self.annotation_color = color.to_owned();
+        if let Some(index) = self
+            .selected_annotation
+            .and_then(|id| self.annotations.iter().position(|item| item.id == id))
+        {
+            if self.annotations[index].color != color {
+                self.record_annotation_undo();
+                self.annotations[index].color = color.to_owned();
+                self.status = "已更新所选标注颜色。".into();
+            }
+        }
+        cx.notify();
+    }
+
+    fn choose_annotation_stroke_width(
+        &mut self,
+        width: f32,
+        _: &ClickEvent,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.annotation_stroke_width = width;
+        if let Some(index) = self
+            .selected_annotation
+            .and_then(|id| self.annotations.iter().position(|item| item.id == id))
+        {
+            if (self.annotations[index].stroke_width - width).abs() > f32::EPSILON {
+                self.record_annotation_undo();
+                self.annotations[index].stroke_width = width;
+                self.status = format!("已更新所选标注线宽为 {width:.0}px。");
+            }
+        }
         cx.notify();
     }
 
@@ -325,6 +371,7 @@ impl DreamScreenshotApp {
                 self.annotations.clear();
                 self.annotation_history.clear();
                 self.selected_annotation = None;
+                self.annotation_move = None;
                 self.canvas_size = None;
             }
             Err(error) => {
@@ -418,11 +465,19 @@ impl DreamScreenshotApp {
             .find(|annotation| annotation_hit_test(annotation, image_point))
         {
             self.selected_annotation = Some(annotation.id);
-            self.status = "已选中标注，可以删除或撤销。".into();
+            self.annotation_move = Some(AnnotationMoveState {
+                id: annotation.id,
+                start: image_point,
+                original: annotation.clone(),
+                history_before: self.annotations.clone(),
+                changed: false,
+            });
+            self.status = "已选中标注，拖动可移动；颜色和线宽可直接调整。".into();
             cx.notify();
             return;
         }
         self.selected_annotation = None;
+        self.annotation_move = None;
 
         // Prefer an OCR word hit over starting a drag selection.
         let local_point = ImagePoint {
@@ -493,6 +548,45 @@ impl DreamScreenshotApp {
             return;
         };
 
+        if let Some(moving) = self.annotation_move.as_ref() {
+            let move_data = (
+                moving.id,
+                moving.start,
+                moving.original.clone(),
+            );
+            if let Some(pointer) = image_point_at(
+                event.position,
+                bounds,
+                document.width(),
+                document.height(),
+                true,
+            ) {
+                let requested_dx = (pointer.x - move_data.1.x) as f32;
+                let requested_dy = (pointer.y - move_data.1.y) as f32;
+                let (dx, dy) = constrained_annotation_delta(
+                    &move_data.2,
+                    requested_dx,
+                    requested_dy,
+                    document.width(),
+                    document.height(),
+                );
+                let changed = dx.abs() > 0.25 || dy.abs() > 0.25;
+                let replacement = translate_annotation(&move_data.2, dx, dy);
+                if let Some(annotation) = self
+                    .annotations
+                    .iter_mut()
+                    .find(|annotation| annotation.id == move_data.0)
+                {
+                    *annotation = replacement;
+                }
+                if let Some(moving) = self.annotation_move.as_mut() {
+                    moving.changed = changed;
+                }
+                cx.notify();
+            }
+            return;
+        }
+
         if self.annotation_start.is_some() {
             if let Some(point) = image_point_at(
                 event.position,
@@ -549,6 +643,14 @@ impl DreamScreenshotApp {
         }
 
         let bounds = hitbox.bounds;
+        if let Some(moving) = self.annotation_move.take() {
+            if moving.changed {
+                self.push_annotation_undo_snapshot(moving.history_before);
+                self.status = "已移动标注，可以撤销。".into();
+            }
+            cx.notify();
+            return;
+        }
         if let Some(start) = self.annotation_start.take() {
             let Some(document) = self.active_document.as_ref() else {
                 self.annotation_current = None;
@@ -831,6 +933,90 @@ fn image_point_at(
     viewport.to_image_point(local)
 }
 
+
+fn annotation_bounds(annotation: &Annotation) -> (f32, f32, f32, f32) {
+    match &annotation.kind {
+        AnnotationKind::Rectangle { x, y, width, height } => {
+            (*x, *y, *x + *width, *y + *height)
+        }
+        AnnotationKind::Arrow { from_x, from_y, to_x, to_y } => (
+            from_x.min(*to_x),
+            from_y.min(*to_y),
+            from_x.max(*to_x),
+            from_y.max(*to_y),
+        ),
+        AnnotationKind::Text { x, y, text, font_size } => {
+            let width = text.chars().map(|character| {
+                if character.is_ascii() { *font_size * 0.65 } else { *font_size }
+            }).sum::<f32>();
+            (*x, *y, *x + width, *y + *font_size * 1.5)
+        }
+        AnnotationKind::Freehand { points } => {
+            let mut min_x = f32::INFINITY;
+            let mut min_y = f32::INFINITY;
+            let mut max_x = f32::NEG_INFINITY;
+            let mut max_y = f32::NEG_INFINITY;
+            for point in points {
+                min_x = min_x.min(point.x);
+                min_y = min_y.min(point.y);
+                max_x = max_x.max(point.x);
+                max_y = max_y.max(point.y);
+            }
+            (min_x, min_y, max_x, max_y)
+        }
+    }
+}
+
+fn constrained_annotation_delta(
+    annotation: &Annotation,
+    dx: f32,
+    dy: f32,
+    image_width: u32,
+    image_height: u32,
+) -> (f32, f32) {
+    let (left, top, right, bottom) = annotation_bounds(annotation);
+    let max_dx = f32::from(image_width) - right;
+    let max_dy = f32::from(image_height) - bottom;
+    (
+        dx.clamp(-left, max_dx.max(-left)),
+        dy.clamp(-top, max_dy.max(-top)),
+    )
+}
+
+fn translate_annotation(annotation: &Annotation, dx: f32, dy: f32) -> Annotation {
+    let kind = match &annotation.kind {
+        AnnotationKind::Rectangle { x, y, width, height } => AnnotationKind::Rectangle {
+            x: x + dx,
+            y: y + dy,
+            width: *width,
+            height: *height,
+        },
+        AnnotationKind::Arrow { from_x, from_y, to_x, to_y } => AnnotationKind::Arrow {
+            from_x: from_x + dx,
+            from_y: from_y + dy,
+            to_x: to_x + dx,
+            to_y: to_y + dy,
+        },
+        AnnotationKind::Text { x, y, text, font_size } => AnnotationKind::Text {
+            x: x + dx,
+            y: y + dy,
+            text: text.clone(),
+            font_size: *font_size,
+        },
+        AnnotationKind::Freehand { points } => AnnotationKind::Freehand {
+            points: points.iter().map(|point| AnnotationPoint {
+                x: point.x + dx,
+                y: point.y + dy,
+            }).collect(),
+        },
+    };
+    Annotation {
+        id: annotation.id,
+        kind,
+        color: annotation.color.clone(),
+        stroke_width: annotation.stroke_width,
+    }
+}
 
 fn annotation_color(color: &str) -> u32 {
     let color = color.trim().trim_start_matches('#');
@@ -1458,6 +1644,27 @@ impl Render for DreamScreenshotApp {
                                     .on_click(cx.listener(move |this, event, window, cx| {
                                         this.choose_annotation_color(code, event, window, cx);
                                     }))
+                            }))
+                            .child(div().text_color(rgb(0xaeb5c2)).child("线宽"))
+                            .children([2.0_f32, 4.0, 8.0].iter().enumerate().map(|(index, width)| {
+                                let width = *width;
+                                div()
+                                    .id(("annotation-stroke-width", index as u32))
+                                    .px(px(9.))
+                                    .py(px(5.))
+                                    .rounded(px(6.))
+                                    .bg(if (self.annotation_stroke_width.max(2.0) - width).abs() < f32::EPSILON {
+                                        rgb(0x354b70)
+                                    } else {
+                                        rgb(0x292e38)
+                                    })
+                                    .border_1()
+                                    .border_color(rgb(0x3a414d))
+                                    .cursor_pointer()
+                                    .child(format!("{width:.0}"))
+                                    .on_click(cx.listener(move |this, event, window, cx| {
+                                        this.choose_annotation_stroke_width(width, event, window, cx);
+                                    }))
                             })),
                     )
                     .when(self.annotation_tool == AnnotationTool::Text, |panel| {
@@ -1943,3 +2150,60 @@ mod tests {
         assert!((mapped.y - 400.0).abs() < 0.01);
     }
 }
+
+#[cfg(test)]
+mod annotation_move_tests {
+    use super::*;
+
+    #[test]
+    fn annotation_translation_keeps_shape_and_style_and_clamps_to_image() {
+        let original = Annotation::new(
+            AnnotationKind::Rectangle {
+                x: 20.0,
+                y: 30.0,
+                width: 40.0,
+                height: 50.0,
+            },
+            "ff595e",
+            3.0,
+        );
+        let (dx, dy) = constrained_annotation_delta(&original, 90.0, -80.0, 100, 100);
+        assert_eq!((dx, dy), (40.0, -30.0));
+
+        let moved = translate_annotation(&original, dx, dy);
+        assert_eq!(moved.id, original.id);
+        assert_eq!(moved.color, "ff595e");
+        assert_eq!(moved.stroke_width, 3.0);
+        match moved.kind {
+            AnnotationKind::Rectangle { x, y, width, height } => {
+                assert_eq!((x, y, width, height), (60.0, 0.0, 40.0, 50.0));
+            }
+            _ => panic!("expected rectangle annotation"),
+        }
+    }
+
+    #[test]
+    fn freehand_annotation_moves_all_points_by_same_delta() {
+        let original = Annotation::new(
+            AnnotationKind::Freehand {
+                points: vec![
+                    AnnotationPoint { x: 1.0, y: 2.0 },
+                    AnnotationPoint { x: 4.0, y: 6.0 },
+                ],
+            },
+            "1982c4",
+            2.0,
+        );
+        let moved = translate_annotation(&original, 5.0, 7.0);
+        match moved.kind {
+            AnnotationKind::Freehand { points } => {
+                assert_eq!(points[0].x, 6.0);
+                assert_eq!(points[0].y, 9.0);
+                assert_eq!(points[1].x, 9.0);
+                assert_eq!(points[1].y, 13.0);
+            }
+            _ => panic!("expected freehand annotation"),
+        }
+    }
+}
+
