@@ -31,6 +31,24 @@ pub struct AnnotationTextEntry {
     is_selecting: bool,
 }
 
+fn utf16_to_utf8_offset(text: &str, offset: usize) -> usize {
+    let mut consumed_utf16 = 0;
+    for (utf8_offset, character) in text.char_indices() {
+        if consumed_utf16 >= offset {
+            return utf8_offset;
+        }
+        consumed_utf16 += character.len_utf16();
+    }
+    text.len()
+}
+
+fn utf8_to_utf16_offset(text: &str, offset: usize) -> usize {
+    text.char_indices()
+        .take_while(|(index, _)| *index < offset)
+        .map(|(_, character)| character.len_utf16())
+        .sum()
+}
+
 impl AnnotationTextEntry {
     pub fn new(cx: &mut Context<Self>) -> Self {
         Self {
@@ -58,24 +76,11 @@ impl AnnotationTextEntry {
     }
 
     fn offset_from_utf16(&self, offset: usize) -> usize {
-        let mut utf16 = 0;
-        let mut utf8 = 0;
-        for character in self.value.chars() {
-            if utf16 >= offset {
-                break;
-            }
-            utf16 += character.len_utf16();
-            utf8 += character.len_utf8();
-        }
-        utf8.min(self.value.len())
+        utf16_to_utf8_offset(&self.value, offset)
     }
 
     fn offset_to_utf16(&self, offset: usize) -> usize {
-        self.value
-            .char_indices()
-            .take_while(|(index, _)| *index < offset)
-            .map(|(_, character)| character.len_utf16())
-            .sum()
+        utf8_to_utf16_offset(&self.value, offset)
     }
 
     fn range_from_utf16(&self, range: &Range<usize>) -> Range<usize> {
@@ -607,5 +612,24 @@ impl Render for AnnotationTextEntry {
             .child(TextElement {
                 input: cx.entity(),
             })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn utf16_offsets_round_trip_cjk_and_surrogate_pairs() {
+        let text = "A😀日本";
+        let cases = [(0, 0), (1, 1), (5, 3), (8, 4), (11, 5)];
+
+        for (utf8, utf16) in cases {
+            assert_eq!(utf8_to_utf16_offset(text, utf8), utf16);
+            assert_eq!(utf16_to_utf8_offset(text, utf16), utf8);
+        }
+
+        // An offset inside a surrogate pair snaps to the end of the scalar.
+        assert_eq!(utf16_to_utf8_offset(text, 2), 5);
     }
 }
