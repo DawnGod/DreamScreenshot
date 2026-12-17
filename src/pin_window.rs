@@ -23,10 +23,13 @@ impl PinnedImageWindow {
 }
 
 impl Render for PinnedImageWindow {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let preview = self.preview_path.clone();
         let scale = self.scale;
         let opacity = self.opacity;
+        let viewport = window.viewport_size();
+        let image_width = px(f32::from(viewport.width) * scale);
+        let image_height = px(f32::from(viewport.height) * scale);
 
         div()
             .size_full()
@@ -50,8 +53,11 @@ impl Render for PinnedImageWindow {
                     }))
                     .child(
                         div()
-                            .size_full()
-                            .scale(scale)
+                            .w(image_width)
+                            .h(image_height)
+                            .flex()
+                            .items_center()
+                            .justify_center()
                             .child(
                                 img(preview)
                                     .size_full()

@@ -2430,7 +2430,7 @@ impl Render for DreamScreenshotApp {
                             .on_mouse_down_all({
                                 let view = cx.weak_entity();
                                 move |event, phase, hitbox, window, app| {
-                                    let _ = view.update_in(app, |this, window, cx| {
+                                    let _ = view.update_in(app, |this, _window, cx| {
                                         this.begin_selection(event, phase, hitbox, window, cx);
                                     });
                                 }
@@ -2438,7 +2438,7 @@ impl Render for DreamScreenshotApp {
                             .on_mouse_move_all({
                                 let view = cx.weak_entity();
                                 move |event, phase, hitbox, window, app| {
-                                    let _ = view.update_in(app, |this, window, cx| {
+                                    let _ = view.update_in(app, |this, _window, cx| {
                                         this.update_selection_drag(event, phase, hitbox, cx);
                                     });
                                 }
@@ -2446,7 +2446,7 @@ impl Render for DreamScreenshotApp {
                             .on_mouse_up_all({
                                 let view = cx.weak_entity();
                                 move |event, phase, hitbox, window, app| {
-                                    let _ = view.update_in(app, |this, window, cx| {
+                                    let _ = view.update_in(app, |this, _window, cx| {
                                         this.finish_selection_drag(event, phase, hitbox, cx);
                                     });
                                 }
