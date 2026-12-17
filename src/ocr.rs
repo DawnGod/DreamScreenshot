@@ -6,6 +6,8 @@ use std::{
     process::{Command, Output},
 };
 
+use crate::selection::PixelRect;
+
 const TESSERACT_PATH_ENV: &str = "DREAMSCREENSHOT_TESSERACT_EXE";
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -22,6 +24,47 @@ pub struct OcrWord {
 pub struct OcrResult {
     pub text: String,
     pub words: Vec<OcrWord>,
+}
+
+impl OcrResult {
+    /// Moves OCR rectangles from a target image (possibly a crop) back into
+    /// source-image coordinates and discards boxes outside the source bounds.
+    pub fn translate_and_clip(
+        mut self,
+        offset_x: u32,
+        offset_y: u32,
+        image_width: u32,
+        image_height: u32,
+    ) -> Self {
+        self.words = self
+            .words
+            .into_iter()
+            .filter_map(|word| {
+                let rect = PixelRect {
+                    x: word.left,
+                    y: word.top,
+                    width: word.width,
+                    height: word.height,
+                }
+                .translated_and_clipped(offset_x, offset_y, image_width, image_height)?;
+
+                Some(OcrWord {
+                    left: rect.x,
+                    top: rect.y,
+                    width: rect.width,
+                    height: rect.height,
+                    ..word
+                })
+            })
+            .collect();
+        self.text = self
+            .words
+            .iter()
+            .map(|word| word.text.as_str())
+            .collect::<Vec<_>>()
+            .join(" ");
+        self
+    }
 }
 
 /// Resolves the Tesseract executable for both installed and portable Windows builds.
@@ -210,6 +253,39 @@ mod tests {
 
         assert_eq!(result.text, "valid");
         assert_eq!(result.words.len(), 1);
+    }
+
+    #[test]
+    fn maps_crop_word_boxes_back_to_source_image_and_clips_edges() {
+        let result = OcrResult {
+            text: "edge outside".into(),
+            words: vec![
+                OcrWord {
+                    text: "edge".into(),
+                    confidence: 0.9,
+                    left: 8,
+                    top: 5,
+                    width: 10,
+                    height: 10,
+                },
+                OcrWord {
+                    text: "outside".into(),
+                    confidence: 0.8,
+                    left: u32::MAX,
+                    top: 0,
+                    width: 20,
+                    height: 10,
+                },
+            ],
+        };
+
+        let result = result.translate_and_clip(90, 80, 100, 100);
+        assert_eq!(result.text, "edge");
+        assert_eq!(result.words.len(), 1);
+        assert_eq!(result.words[0].left, 98);
+        assert_eq!(result.words[0].top, 85);
+        assert_eq!(result.words[0].width, 2);
+        assert_eq!(result.words[0].height, 10);
     }
 
     #[test]
