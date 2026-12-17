@@ -1,6 +1,6 @@
 //! Cross-platform monitor enumeration and screen capture adapter.
 
-use anyhow::{bail, Context, Result};
+use anyhow::{Context, Result, bail};
 use image::DynamicImage;
 use xcap::Monitor;
 
@@ -23,9 +23,12 @@ pub struct CapturedMonitor {
 fn describe_monitor(index: usize, monitor: &Monitor) -> Result<MonitorInfo> {
     Ok(MonitorInfo {
         index,
-        name: monitor.friendly_name()
+        name: monitor
+            .friendly_name()
             .unwrap_or_else(|_| format!("Display {}", index + 1)),
-        is_primary: monitor.is_primary().context("reading primary-display flag")?,
+        is_primary: monitor
+            .is_primary()
+            .context("reading primary-display flag")?,
         width: monitor.width().context("reading display width")?,
         height: monitor.height().context("reading display height")?,
     })
@@ -33,7 +36,8 @@ fn describe_monitor(index: usize, monitor: &Monitor) -> Result<MonitorInfo> {
 
 fn capture_one(index: usize, monitor: Monitor) -> Result<CapturedMonitor> {
     let info = describe_monitor(index, &monitor)?;
-    let image = monitor.capture_image()
+    let image = monitor
+        .capture_image()
         .with_context(|| format!("capturing display '{}'", info.name))?;
 
     if image.width() == 0 || image.height() == 0 {
@@ -60,7 +64,9 @@ pub fn list_monitors() -> Result<Vec<MonitorInfo>> {
 /// Call list_monitors again before presenting a long-lived selection to the user.
 pub fn capture_monitor(index: usize) -> Result<CapturedMonitor> {
     let monitors = Monitor::all().context("enumerating displays")?;
-    let monitor = monitors.into_iter().nth(index)
+    let monitor = monitors
+        .into_iter()
+        .nth(index)
         .with_context(|| format!("display index {index} is no longer available"))?;
     capture_one(index, monitor)
 }
@@ -69,7 +75,10 @@ pub fn capture_monitor(index: usize) -> Result<CapturedMonitor> {
 pub fn capture_primary_monitor() -> Result<CapturedMonitor> {
     let monitors = Monitor::all().context("enumerating displays")?;
     for (index, monitor) in monitors.into_iter().enumerate() {
-        if monitor.is_primary().context("reading primary-display flag")? {
+        if monitor
+            .is_primary()
+            .context("reading primary-display flag")?
+        {
             return capture_one(index, monitor);
         }
     }
@@ -84,7 +93,9 @@ pub fn capture_all_monitors() -> Result<Vec<CapturedMonitor>> {
         bail!("no displays are available");
     }
 
-    monitors.into_iter().enumerate()
+    monitors
+        .into_iter()
+        .enumerate()
         .map(|(index, monitor)| capture_one(index, monitor))
         .collect()
 }

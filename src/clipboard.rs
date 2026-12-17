@@ -5,8 +5,14 @@ use serde::{Deserialize, Serialize};
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum ClipboardPayload {
-    Text { text: String },
-    Image { png: Vec<u8>, width: u32, height: u32 },
+    Text {
+        text: String,
+    },
+    Image {
+        png: Vec<u8>,
+        width: u32,
+        height: u32,
+    },
 }
 
 /// Portable initial adapter for text and bitmap clipboard data.
@@ -17,12 +23,16 @@ pub struct ClipboardReader {
 
 impl ClipboardReader {
     pub fn new() -> Result<Self> {
-        Ok(Self { clipboard: Clipboard::new().context("opening system clipboard")? })
+        Ok(Self {
+            clipboard: Clipboard::new().context("opening system clipboard")?,
+        })
     }
 
     pub fn read(&mut self) -> Result<Option<ClipboardPayload>> {
         if let Ok(text) = self.clipboard.get_text() {
-            if !text.is_empty() { return Ok(Some(ClipboardPayload::Text { text })); }
+            if !text.is_empty() {
+                return Ok(Some(ClipboardPayload::Text { text }));
+            }
         }
         if let Ok(image) = self.clipboard.get_image() {
             return Ok(Some(ClipboardPayload::Image {

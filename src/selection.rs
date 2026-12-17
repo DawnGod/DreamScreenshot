@@ -19,8 +19,12 @@ pub struct Rect {
 }
 
 impl Rect {
-    pub fn right(self) -> f64 { self.x + self.width }
-    pub fn bottom(self) -> f64 { self.y + self.height }
+    pub fn right(self) -> f64 {
+        self.x + self.width
+    }
+    pub fn bottom(self) -> f64 {
+        self.y + self.height
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -40,7 +44,12 @@ impl SelectionRect {
     /// Builds a normalized selection from two image-space points.
     /// Coordinates are clamped to image bounds, so reverse-direction drags
     /// and drags ending outside the image behave predictably.
-    pub fn from_points(start: Point, end: Point, image_width: u32, image_height: u32) -> Option<Self> {
+    pub fn from_points(
+        start: Point,
+        end: Point,
+        image_width: u32,
+        image_height: u32,
+    ) -> Option<Self> {
         if image_width == 0
             || image_height == 0
             || !start.x.is_finite()
@@ -68,7 +77,12 @@ impl SelectionRect {
         }
 
         Some(Self {
-            rect: Rect { x: left, y: top, width: right - left, height: bottom - top },
+            rect: Rect {
+                x: left,
+                y: top,
+                width: right - left,
+                height: bottom - top,
+            },
         })
     }
 
@@ -100,7 +114,12 @@ impl SelectionRect {
             return None;
         }
 
-        Some(PixelRect { x: left, y: top, width: right - left, height: bottom - top })
+        Some(PixelRect {
+            x: left,
+            y: top,
+            width: right - left,
+            height: bottom - top,
+        })
     }
 }
 
@@ -129,8 +148,8 @@ impl ImageViewport {
             return None;
         }
 
-        let scale = (bounds.width / f64::from(image_width))
-            .min(bounds.height / f64::from(image_height));
+        let scale =
+            (bounds.width / f64::from(image_width)).min(bounds.height / f64::from(image_height));
         if !scale.is_finite() || scale <= 0.0 {
             return None;
         }
@@ -189,8 +208,17 @@ mod tests {
             Point { x: 10.0, y: 20.0 },
             100,
             100,
-        ).unwrap();
-        assert_eq!(selection.rect, Rect { x: 10.0, y: 20.0, width: 80.0, height: 50.0 });
+        )
+        .unwrap();
+        assert_eq!(
+            selection.rect,
+            Rect {
+                x: 10.0,
+                y: 20.0,
+                width: 80.0,
+                height: 50.0
+            }
+        );
     }
 
     #[test]
@@ -200,39 +228,91 @@ mod tests {
             Point { x: 40.0, y: 120.0 },
             100,
             80,
-        ).unwrap();
-        assert_eq!(selection.to_pixels(100, 80), Some(PixelRect { x: 0, y: 20, width: 40, height: 60 }));
+        )
+        .unwrap();
+        assert_eq!(
+            selection.to_pixels(100, 80),
+            Some(PixelRect {
+                x: 0,
+                y: 20,
+                width: 40,
+                height: 60
+            })
+        );
     }
 
     #[test]
     fn rejects_zero_area_and_empty_images() {
-        assert!(SelectionRect::from_points(Point { x: 1.0, y: 1.0 }, Point { x: 1.0, y: 20.0 }, 100, 100).is_none());
-        assert!(SelectionRect::from_points(Point { x: 0.0, y: 0.0 }, Point { x: 5.0, y: 5.0 }, 0, 100).is_none());
+        assert!(
+            SelectionRect::from_points(
+                Point { x: 1.0, y: 1.0 },
+                Point { x: 1.0, y: 20.0 },
+                100,
+                100
+            )
+            .is_none()
+        );
+        assert!(
+            SelectionRect::from_points(Point { x: 0.0, y: 0.0 }, Point { x: 5.0, y: 5.0 }, 0, 100)
+                .is_none()
+        );
     }
 
     #[test]
     fn viewport_excludes_letterbox_padding() {
         let viewport = ImageViewport::contain(
-            Rect { x: 0.0, y: 0.0, width: 400.0, height: 400.0 },
+            Rect {
+                x: 0.0,
+                y: 0.0,
+                width: 400.0,
+                height: 400.0,
+            },
             800,
             400,
-        ).unwrap();
-        assert_eq!(viewport.content, Rect { x: 0.0, y: 100.0, width: 400.0, height: 200.0 });
-        assert!(viewport.to_image_point(Point { x: 200.0, y: 50.0 }).is_none());
-        assert_eq!(viewport.to_image_point(Point { x: 200.0, y: 200.0 }), Some(Point { x: 400.0, y: 200.0 }));
+        )
+        .unwrap();
+        assert_eq!(
+            viewport.content,
+            Rect {
+                x: 0.0,
+                y: 100.0,
+                width: 400.0,
+                height: 200.0
+            }
+        );
+        assert!(
+            viewport
+                .to_image_point(Point { x: 200.0, y: 50.0 })
+                .is_none()
+        );
+        assert_eq!(
+            viewport.to_image_point(Point { x: 200.0, y: 200.0 }),
+            Some(Point { x: 400.0, y: 200.0 })
+        );
     }
 
     #[test]
     fn rejects_non_finite_coordinates() {
-        assert!(SelectionRect::from_points(
-            Point { x: f64::NAN, y: 0.0 },
-            Point { x: 10.0, y: 10.0 },
-            100,
-            100,
-        ).is_none());
+        assert!(
+            SelectionRect::from_points(
+                Point {
+                    x: f64::NAN,
+                    y: 0.0
+                },
+                Point { x: 10.0, y: 10.0 },
+                100,
+                100,
+            )
+            .is_none()
+        );
 
         let invalid = SelectionRect {
-            rect: Rect { x: 0.0, y: 0.0, width: f64::INFINITY, height: 10.0 },
+            rect: Rect {
+                x: 0.0,
+                y: 0.0,
+                width: f64::INFINITY,
+                height: 10.0,
+            },
         };
         assert!(invalid.to_pixels(100, 100).is_none());
     }
@@ -240,8 +320,21 @@ mod tests {
     #[test]
     fn fractional_selection_rounds_outward() {
         let selection = SelectionRect {
-            rect: Rect { x: 1.2, y: 2.2, width: 3.1, height: 4.1 },
+            rect: Rect {
+                x: 1.2,
+                y: 2.2,
+                width: 3.1,
+                height: 4.1,
+            },
         };
-        assert_eq!(selection.to_pixels(20, 20), Some(PixelRect { x: 1, y: 2, width: 4, height: 5 }));
+        assert_eq!(
+            selection.to_pixels(20, 20),
+            Some(PixelRect {
+                x: 1,
+                y: 2,
+                width: 4,
+                height: 5
+            })
+        );
     }
 }

@@ -1,5 +1,5 @@
-mod app;
 mod annotation;
+mod app;
 mod capture;
 mod clipboard;
 mod image_document;
