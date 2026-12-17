@@ -6,16 +6,32 @@ mod image_document;
 mod ocr;
 mod selection;
 mod storage;
+mod text_entry;
 
-use gpui::{App, AppContext, QuitMode, WindowOptions};
+use gpui::{App, AppContext, KeyBinding, QuitMode, WindowOptions};
 use gpui_platform::application;
+use text_entry::key_actions;
 
 fn main() {
     application()
         .with_quit_mode(QuitMode::LastWindowClosed)
         .run(|cx: &mut App| {
+            cx.bind_keys([
+                KeyBinding::new("backspace", key_actions::Backspace, Some("DreamScreenshotAnnotationText")),
+                KeyBinding::new("delete", key_actions::Delete, Some("DreamScreenshotAnnotationText")),
+                KeyBinding::new("left", key_actions::Left, Some("DreamScreenshotAnnotationText")),
+                KeyBinding::new("right", key_actions::Right, Some("DreamScreenshotAnnotationText")),
+                KeyBinding::new("shift-left", key_actions::SelectLeft, Some("DreamScreenshotAnnotationText")),
+                KeyBinding::new("shift-right", key_actions::SelectRight, Some("DreamScreenshotAnnotationText")),
+                KeyBinding::new("cmd-a", key_actions::SelectAll, Some("DreamScreenshotAnnotationText")),
+                KeyBinding::new("cmd-v", key_actions::Paste, Some("DreamScreenshotAnnotationText")),
+                KeyBinding::new("cmd-c", key_actions::Copy, Some("DreamScreenshotAnnotationText")),
+                KeyBinding::new("cmd-x", key_actions::Cut, Some("DreamScreenshotAnnotationText")),
+            ]);
+
             cx.open_window(WindowOptions::default(), |_, cx| {
-                cx.new(|_| app::DreamScreenshotApp::default())
+                let text_entry = cx.new(|cx| text_entry::AnnotationTextEntry::new(cx));
+                cx.new(|_| app::DreamScreenshotApp::with_text_entry(text_entry))
             })
             .expect("failed to open DreamScreenshot window");
         });
