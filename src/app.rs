@@ -975,8 +975,8 @@ fn constrained_annotation_delta(
     image_height: u32,
 ) -> (f32, f32) {
     let (left, top, right, bottom) = annotation_bounds(annotation);
-    let max_dx = f32::from(image_width) - right;
-    let max_dy = f32::from(image_height) - bottom;
+    let max_dx = image_width as f32 - right;
+    let max_dy = image_height as f32 - bottom;
     (
         dx.clamp(-left, max_dx.max(-left)),
         dy.clamp(-top, max_dy.max(-top)),
@@ -986,20 +986,20 @@ fn constrained_annotation_delta(
 fn translate_annotation(annotation: &Annotation, dx: f32, dy: f32) -> Annotation {
     let kind = match &annotation.kind {
         AnnotationKind::Rectangle { x, y, width, height } => AnnotationKind::Rectangle {
-            x: x + dx,
-            y: y + dy,
+            x: *x + dx,
+            y: *y + dy,
             width: *width,
             height: *height,
         },
         AnnotationKind::Arrow { from_x, from_y, to_x, to_y } => AnnotationKind::Arrow {
-            from_x: from_x + dx,
-            from_y: from_y + dy,
-            to_x: to_x + dx,
-            to_y: to_y + dy,
+            from_x: *from_x + dx,
+            from_y: *from_y + dy,
+            to_x: *to_x + dx,
+            to_y: *to_y + dy,
         },
         AnnotationKind::Text { x, y, text, font_size } => AnnotationKind::Text {
-            x: x + dx,
-            y: y + dy,
+            x: *x + dx,
+            y: *y + dy,
             text: text.clone(),
             font_size: *font_size,
         },
