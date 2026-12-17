@@ -46,11 +46,11 @@ impl ImageDocument {
             .with_context(|| format!("opening image file: {}", path.display()))?
             .with_guessed_format()
             .context("detecting image format")?;
-        reader.limits(Limits {
-            max_image_width: Some(MAX_IMAGE_DIMENSION),
-            max_image_height: Some(MAX_IMAGE_DIMENSION),
-            max_alloc: Some(MAX_IMAGE_ALLOCATION),
-        });
+        let mut limits = Limits::default();
+        limits.max_image_width = Some(MAX_IMAGE_DIMENSION);
+        limits.max_image_height = Some(MAX_IMAGE_DIMENSION);
+        limits.max_alloc = Some(MAX_IMAGE_ALLOCATION);
+        reader.limits(limits);
         let image = reader
             .decode()
             .with_context(|| format!("decoding image file: {}", path.display()))?;
