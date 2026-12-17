@@ -10,6 +10,7 @@ use crate::{
     capture::MonitorInfo,
     image_document::{ImageDocument, ImageOrigin},
     selection::{ImageViewport, Point as ImagePoint, Rect, SelectionRect},
+    ocr::{self, OcrResult},
 };
 
 #[derive(Default)]
@@ -22,6 +23,7 @@ pub struct DreamScreenshotApp {
     drag_start: Option<ImagePoint>,
     drag_current: Option<ImagePoint>,
     selection: Option<SelectionRect>,
+    ocr_result: Option<OcrResult>,
     canvas_size: Option<(f64, f64)>,
 }
 
@@ -161,6 +163,7 @@ impl DreamScreenshotApp {
                 self.drag_start = None;
                 self.drag_current = None;
                 self.selection = None;
+                self.ocr_result = None;
                 self.canvas_size = None;
             }
             Err(error) => {
@@ -290,6 +293,50 @@ impl DreamScreenshotApp {
         self.selection = None;
         self.status = "已取消选区。".into();
         cx.notify();
+    }
+
+    fn recognize_text(&mut self, _: &ClickEvent, _: &mut Window, cx: &mut Context<Self>) {
+        let Some(document) = self.active_document.clone() else {
+            return;
+        };
+        let selection = self.selection;
+        self.status = if selection.is_some() {
+            "正在识别选区文字…".into()
+        } else {
+            "正在识别整张图片…".into()
+        };
+        cx.notify();
+
+        cx.spawn(async move |this, cx| {
+            let result = cx.background_spawn(async move {
+                let target = match selection {
+                    Some(selection) => document.crop(selection)?,
+                    None => document,
+                };
+                let Some(path) = target.preview_path() else {
+                    anyhow::bail!("图像没有可供 OCR 使用的预览文件");
+                };
+                ocr::recognize(path, "eng")
+            }).await;
+
+            let _ = this.update(cx, |this, cx| {
+                match result {
+                    Ok(result) => {
+                        this.status = format!(
+                            "OCR 完成 · {} 个文字块",
+                            result.words.len()
+                        );
+                        this.ocr_result = Some(result);
+                    }
+                    Err(error) => {
+                        this.status = format!("OCR 失败：{error:#}");
+                        this.ocr_result = None;
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
     }
 
     fn crop_selection(&mut self, _: &ClickEvent, _: &mut Window, cx: &mut Context<Self>) {
@@ -519,6 +566,18 @@ impl Render for DreamScreenshotApp {
                             )
                             .child(
                                 div()
+                                    .id("recognize-text")
+                                    .px(px(14.))
+                                    .py(px(9.))
+                                    .rounded(px(8.))
+                                    .bg(rgb(0x276749))
+                                    .text_color(rgb(0xffffff))
+                                    .cursor_pointer()
+                                    .on_click(cx.listener(Self::recognize_text))
+                                    .child(if self.selection.is_some() { "识别选区文字" } else { "识别整张图片" }),
+                            )
+                            .child(
+                                div()
                                     .id("import-image")
                                     .px(px(14.))
                                     .py(px(9.))
@@ -658,6 +717,34 @@ impl Render for DreamScreenshotApp {
                                 }
                             }),
                     )
+                    .when_some(self.ocr_result.as_ref(), |panel, result| {
+                        panel.child(
+                            div()
+                                .w_full()
+                                .p(px(12.))
+                                .rounded(px(8.))
+                                .bg(rgb(0x222831))
+                                .border_1()
+                                .border_color(rgb(0x3a414d))
+                                .flex()
+                                .flex_col()
+                                .gap(px(6.))
+                                .child(
+                                    div()
+                                        .text_color(rgb(0x55d6be))
+                                        .child(format!("OCR 识别结果 · {} 个文字块", result.words.len())),
+                                )
+                                .child(
+                                    div()
+                                        .text_color(rgb(0xe8eaf0))
+                                        .child(if result.text.is_empty() {
+                                            "未识别到文字".to_owned()
+                                        } else {
+                                            result.text.clone()
+                                        }),
+                                ),
+                        )
+                    })
                     .child(
                         div()
                             .flex()
