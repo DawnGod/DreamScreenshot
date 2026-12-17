@@ -3,7 +3,9 @@
 The project is split into independently testable service modules.
 
 - **app**: GPUI presentation shell. UI state should call service APIs rather than issue SQL.
-- **capture**: monitor enumeration, capture, image cropping and encoding.
+- **capture**: monitor enumeration and display capture. Cropping is performed by the image-document layer so all image sources share identical validation and coordinate semantics.
+- **image_document**: owns decoded image data, source metadata, managed preview files, crop operations, and PNG encoding.
+- **selection**: maps GPUI viewport coordinates to source-image pixels. Persisted selection geometry never depends on UI layout units.
 - **ocr**: local Tesseract adapter. TSV preserves text, confidence and word bounding boxes.
 - **annotation**: serializable image-coordinate primitives for rectangles, arrows, text and freehand paths.
 - **clipboard**: OS clipboard adapter. The initial portable implementation reads text and images.
@@ -17,15 +19,22 @@ The database stores a kind, MIME type, text payload and binary payload separatel
 
 Install Tesseract and language data such as `eng`, `chi_sim`, or `chi_tra`. OCR word bounds are in source-image pixels; the UI must transform them into the fitted image-preview coordinate space.
 
+## Image coordinate and lifetime rules
+
+- The decoded image is the source of truth. OCR boxes, annotation geometry, and crop rectangles use source-image pixel coordinates.
+- The preview uses contain-fit behavior. Pointer coordinates must first be translated through `ImageViewport`, which excludes letterbox/pillarbox padding.
+- A selection's right and bottom edges are rounded outward when converted to integer crop bounds, avoiding accidental loss of covered pixels.
+- Imported images are decoded with explicit maximum dimensions and allocation limits. A managed PNG preview copy is kept alive by the image document so the UI does not depend on the original path remaining unchanged.
+- Crop operations produce a new document with a parent document ID; they do not mutate the source image.
+
 ## Platform considerations
 
 Test macOS screen-recording permissions, Linux Wayland portal behavior, Windows DPI scaling, and packaging on each target OS.
 
 ## Milestones
 
-1. Connect capture/import actions to image-document state and implement region-selection overlay.
-2. Render OCR boxes and annotation primitives in a GPUI canvas.
-3. Add background clipboard polling, shutdown lifecycle, and robust content hashing.
-4. Implement native HTML/RTF/file-list clipboard adapters.
-5. Add SQLite migrations, FTS5 search, retention settings, and sensitive-content filters.
-6. Add tests and CI for Windows, macOS, and Linux.
+1. **Capture and image selection** — monitor capture, image import, image-document lifecycle, coordinate mapping, drag selection, and crop workflow. Windows/Linux CI is being used for verification.
+2. **OCR and annotations** — render OCR word boxes and annotation primitives in a GPUI canvas, with editing and selection-to-OCR flow.
+3. **Clipboard service** — add background polling, shutdown lifecycle, robust content hashing, and native HTML/RTF/file-list adapters.
+4. **Storage hardening** — add SQLite migrations, FTS5 search, retention settings, and sensitive-content filters.
+5. **Release readiness** — verify macOS permissions and behavior, DPI scaling, packaging, and install/update paths.
