@@ -4,7 +4,13 @@ use gpui::{
     MouseUpEvent, ObjectFit, PathBuilder, Pixels, Point as UiPoint, TextAlign, TextRun,
     Window, WindowBounds, WindowKind, WindowOptions, hsla,
 };
-use std::path::PathBuf;
+use std::{
+    path::PathBuf,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
+};
 
 use uuid::Uuid;
 
@@ -82,11 +88,38 @@ pub struct DreamScreenshotApp {
     annotation_move: Option<AnnotationMoveState>,
     annotation_text_entry: Option<gpui::Entity<AnnotationTextEntry>>,
     canvas_size: Option<(f64, f64)>,
-    active_capture_requested: bool,
+    capture_overlay_active: Arc<AtomicBool>,
 }
 
 impl DreamScreenshotApp {
-    pub fn with_text_entry(entry: gpui::Entity<AnnotationTextEntry>) -> Self {
+    pub fn with_text_entry(
+        entry: gpui::Entity<AnnotationTextEntry>,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let receiver = crate::global_hotkey::start();
+
+        cx.spawn(async move |this, cx| {
+            while let Ok(event) = receiver.recv().await {
+                let _ = this.update(cx, |this, cx| {
+                    match event {
+                        crate::global_hotkey::GlobalHotkeyEvent::Capture => {
+                            this.start_region_capture_inner(cx);
+                        }
+                        crate::global_hotkey::GlobalHotkeyEvent::PasteImage => {
+                            if !this.capture_overlay_active.load(Ordering::Acquire) {
+                                this.paste_clipboard_image(cx);
+                            }
+                        }
+                        crate::global_hotkey::GlobalHotkeyEvent::Status(message) => {
+                            this.status = message;
+                            cx.notify();
+                        }
+                    }
+                });
+            }
+        })
+        .detach();
+
         Self {
             annotation_text_entry: Some(entry),
             ..Self::default()
@@ -303,11 +336,13 @@ impl DreamScreenshotApp {
         _window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.active_capture_requested {
+        self.start_region_capture_inner(cx);
+    }
+
+    fn start_region_capture_inner(&mut self, cx: &mut Context<Self>) {
+        if self.capture_overlay_active.swap(true, Ordering::AcqRel) {
             return;
         }
-
-        self.active_capture_requested = true;
         self.status = "正在准备全屏截图…".into();
         cx.notify();
 
@@ -323,7 +358,6 @@ impl DreamScreenshotApp {
             }).await;
 
             let _ = this.update(cx, |this, cx| {
-                this.active_capture_requested = false;
                 match result {
                     Ok(document) => {
                         let bounds = cx
@@ -339,17 +373,20 @@ impl DreamScreenshotApp {
                             ..Default::default()
                         };
 
+                        let capture_active = Arc::clone(&this.capture_overlay_active);
                         match cx.open_window(options, move |_, cx| {
-                            cx.new(|_| CaptureOverlay::new(document))
+                            cx.new(|_| CaptureOverlay::new(document, capture_active))
                         }) {
                             Ok(_handle) => cx.activate(true),
                             Err(error) => {
+                                this.capture_overlay_active.store(false, Ordering::Release);
                                 this.status = format!("无法打开截图选区层：{error:#}");
                                 cx.activate(true);
                             }
                         }
                     }
                     Err(error) => {
+                        this.capture_overlay_active.store(false, Ordering::Release);
                         this.status = format!("截图失败：{error:#}");
                         cx.activate(true);
                         cx.notify();

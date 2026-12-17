@@ -4,6 +4,7 @@ mod capture;
 mod capture_overlay;
 mod clipboard;
 mod image_document;
+mod global_hotkey;
 mod ocr;
 mod pin_window;
 mod selection;
@@ -32,7 +33,9 @@ fn main() {
                 KeyBinding::new("ctrl-c", app::CopyImage, Some("DreamScreenshot")),
                 KeyBinding::new("ctrl-s", app::SaveImage, Some("DreamScreenshot")),
                 KeyBinding::new("ctrl-t", app::PinImage, Some("DreamScreenshot")),
+                #[cfg(not(windows))]
                 KeyBinding::new("f3", app::PasteImage, Some("DreamScreenshot")),
+                #[cfg(not(windows))]
                 KeyBinding::new("f1", app::StartCapture, Some("DreamScreenshot")),
                 KeyBinding::new("escape", capture_overlay::CancelCapture, Some("DreamScreenshotCaptureOverlay")),
                 KeyBinding::new("enter", capture_overlay::ConfirmCapture, Some("DreamScreenshotCaptureOverlay")),
@@ -40,7 +43,7 @@ fn main() {
 
             cx.open_window(WindowOptions::default(), |_, cx| {
                 let text_entry = cx.new(|cx| text_entry::AnnotationTextEntry::new(cx));
-                cx.new(|_| app::DreamScreenshotApp::with_text_entry(text_entry))
+                cx.new(|cx| app::DreamScreenshotApp::with_text_entry(text_entry, cx))
             })
             .expect("failed to open DreamScreenshot window");
         });

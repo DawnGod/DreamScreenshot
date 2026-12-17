@@ -3,7 +3,13 @@ use gpui::{
     Hitbox, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, ObjectFit,
     Point as UiPoint, Render, Window,
 };
-use std::path::PathBuf;
+use std::{
+    path::PathBuf,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
+};
 
 use crate::{
     image_document::ImageDocument,
@@ -20,16 +26,18 @@ pub struct CaptureOverlay {
     drag_current: Option<Point>,
     selection: Option<SelectionRect>,
     status: Option<String>,
+    capture_active: Arc<AtomicBool>,
 }
 
 impl CaptureOverlay {
-    pub fn new(document: ImageDocument) -> Self {
+    pub fn new(document: ImageDocument, capture_active: Arc<AtomicBool>) -> Self {
         Self {
             document,
             drag_start: None,
             drag_current: None,
             selection: None,
             status: None,
+            capture_active,
         }
     }
 
@@ -40,11 +48,11 @@ impl CaptureOverlay {
         }
     }
 
-    fn close_overlay(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    fn close_overlay(&mut self, window: &mut Window, _cx: &mut Context<Self>) {
+        self.capture_active.store(false, Ordering::Release);
+        // The main editor was hidden before capture. Removing this overlay
+        // returns focus to the application that was active before the capture.
         window.remove_window();
-        // The original editor was hidden before capture. Reactivate the app
-        // so its main window becomes available again after this overlay closes.
-        cx.activate(true);
     }
 
     fn cancel(&mut self, _: &CancelCapture, window: &mut Window, cx: &mut Context<Self>) {
