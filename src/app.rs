@@ -931,6 +931,49 @@ impl Render for DreamScreenshotApp {
                 rect.x, rect.y, rect.width, rect.height
             ));
 
+        let mut annotations_to_paint = self.annotations.clone();
+        if let (Some(start), Some(end)) = (self.annotation_start, self.annotation_current) {
+            let kind = match self.annotation_tool {
+                AnnotationTool::Rectangle => {
+                    let left = start.x.min(end.x);
+                    let top = start.y.min(end.y);
+                    Some(AnnotationKind::Rectangle {
+                        x: left as f32,
+                        y: top as f32,
+                        width: (start.x - end.x).abs() as f32,
+                        height: (start.y - end.y).abs() as f32,
+                    })
+                }
+                AnnotationTool::Arrow => Some(AnnotationKind::Arrow {
+                    from_x: start.x as f32,
+                    from_y: start.y as f32,
+                    to_x: end.x as f32,
+                    to_y: end.y as f32,
+                }),
+                AnnotationTool::Freehand => {
+                    let mut points = self.annotation_freehand_points.clone();
+                    points.push(AnnotationPoint {
+                        x: end.x as f32,
+                        y: end.y as f32,
+                    });
+                    (points.len() >= 2).then_some(AnnotationKind::Freehand { points })
+                }
+                _ => None,
+            };
+            if let Some(kind) = kind {
+                annotations_to_paint.push(Annotation {
+                    id: Uuid::nil(),
+                    kind,
+                    color: self.current_annotation_color().to_owned(),
+                    stroke_width: self.annotation_stroke_width.max(2.0),
+                });
+            }
+        }
+        let selected_annotation = self.selected_annotation;
+        let image_dimensions = document
+            .as_ref()
+            .map(|document| (document.width(), document.height()));
+
         div()
             .flex()
             .flex_col()
@@ -991,7 +1034,143 @@ impl Render for DreamScreenshotApp {
                             .child(match self.selected_tab {
                                 1 => "剪贴板历史将在后续阶段接入。",
                                 2 => "应用设置将在后续阶段接入。",
-                                _ => "在图片上按住鼠标左键拖动即可框选区域。选区坐标始终对应原图像素。",
+                                _ => "选择工具用于框选/OCR；矩形、箭头和画笔支持拖动绘制，文字工具可输入后点击放置。所有标注均使用原图像素坐标。",
+                            }),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .flex_wrap()
+                            .items_center()
+                            .gap(px(8.))
+                            .child(
+                                div()
+                                    .text_color(rgb(0xaeb5c2))
+                                    .child("标注工具"),
+                            )
+                            .children([
+                                AnnotationTool::Select,
+                                AnnotationTool::Rectangle,
+                                AnnotationTool::Arrow,
+                                AnnotationTool::Freehand,
+                                AnnotationTool::Text,
+                            ].iter().enumerate().map(|(index, tool)| {
+                                let tool = *tool;
+                                div()
+                                    .id(("annotation-tool", index as u32))
+                                    .px(px(11.))
+                                    .py(px(7.))
+                                    .rounded(px(7.))
+                                    .bg(if self.annotation_tool == tool {
+                                        rgb(0x354b70)
+                                    } else {
+                                        rgb(0x292e38)
+                                    })
+                                    .border_1()
+                                    .border_color(if self.annotation_tool == tool {
+                                        rgb(0x6e9bd8)
+                                    } else {
+                                        rgb(0x3a414d)
+                                    })
+                                    .cursor_pointer()
+                                    .on_click(cx.listener(move |this, event, window, cx| {
+                                        this.choose_annotation_tool(tool, event, window, cx);
+                                    }))
+                                    .child(tool.label())
+                            }))
+                            .child(div().text_color(rgb(0xaeb5c2)).child("颜色"))
+                            .children([
+                                ("ff595e", 0xff595e_u32),
+                                ("ffca3a", 0xffca3a_u32),
+                                ("8ac926", 0x8ac926_u32),
+                                ("1982c4", 0x1982c4_u32),
+                                ("ffffff", 0xffffff_u32),
+                            ].iter().enumerate().map(|(index, (code, color))| {
+                                let code = *code;
+                                div()
+                                    .id(("annotation-color", index as u32))
+                                    .size(px(22.))
+                                    .rounded(px(11.))
+                                    .bg(rgb(*color))
+                                    .border_2()
+                                    .border_color(if self.current_annotation_color() == code {
+                                        rgb(0x55d6be)
+                                    } else {
+                                        rgb(0x596273)
+                                    })
+                                    .cursor_pointer()
+                                    .on_click(cx.listener(move |this, event, window, cx| {
+                                        this.choose_annotation_color(code, event, window, cx);
+                                    }))
+                            })),
+                    )
+                    .when(self.annotation_tool == AnnotationTool::Text, |panel| {
+                        panel.child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap(px(10.))
+                                .child(div().text_color(rgb(0xaeb5c2)).child("文字内容"))
+                                .when_some(self.annotation_text_entry.clone(), |row, entry| {
+                                    row.child(entry)
+                                })
+                                .child(
+                                    div()
+                                        .text_color(rgb(0x7f8999))
+                                        .text_size(px(12.))
+                                        .child("编辑后点击图片放置文字"),
+                                ),
+                        )
+                    })
+                    .child(
+                        div()
+                            .flex()
+                            .flex_wrap()
+                            .items_center()
+                            .gap(px(8.))
+                            .child(
+                                div()
+                                    .text_color(rgb(0xaeb5c2))
+                                    .child(format!("标注 {}", self.annotations.len())),
+                            )
+                            .when(!self.annotation_history.is_empty(), |row| {
+                                row.child(
+                                    div()
+                                        .id("undo-annotation")
+                                        .px(px(11.))
+                                        .py(px(7.))
+                                        .rounded(px(7.))
+                                        .bg(rgb(0x303640))
+                                        .cursor_pointer()
+                                        .on_click(cx.listener(Self::undo_annotation))
+                                        .child("撤销"),
+                                )
+                            })
+                            .when(self.selected_annotation.is_some(), |row| {
+                                row.child(
+                                    div()
+                                        .id("delete-selected-annotation")
+                                        .px(px(11.))
+                                        .py(px(7.))
+                                        .rounded(px(7.))
+                                        .bg(rgb(0x70404a))
+                                        .cursor_pointer()
+                                        .on_click(cx.listener(Self::delete_selected_annotation))
+                                        .child("删除选中"),
+                                )
+                            })
+                            .when(!self.annotations.is_empty(), |row| {
+                                row.child(
+                                    div()
+                                        .id("clear-annotations")
+                                        .px(px(11.))
+                                        .py(px(7.))
+                                        .rounded(px(7.))
+                                        .bg(rgb(0x70404a))
+                                        .cursor_pointer()
+                                        .on_click(cx.listener(Self::clear_annotations))
+                                        .child("清空标注"),
+                                )
                             }),
                     )
                     .child(
@@ -1238,6 +1417,36 @@ impl Render for DreamScreenshotApp {
                                         rgba(0x55d6be18)
                                     })
                             }))
+                            .when_some(image_dimensions, |container, (image_width, image_height)| {
+                                let annotations = annotations_to_paint.clone();
+                                canvas(
+                                    move |bounds, _window, _cx| {
+                                        ImageViewport::contain(
+                                            Rect {
+                                                x: 0.0,
+                                                y: 0.0,
+                                                width: f64::from(bounds.size.width),
+                                                height: f64::from(bounds.size.height),
+                                            },
+                                            image_width,
+                                            image_height,
+                                        )
+                                    },
+                                    move |bounds, viewport, window, cx| {
+                                        paint_annotations(
+                                            bounds,
+                                            viewport,
+                                            &annotations,
+                                            selected_annotation,
+                                            window,
+                                            cx,
+                                        );
+                                    },
+                                )
+                                .size_full()
+                                .into_any_element()
+                                .pipe(|canvas| container.child(canvas))
+                            })
                             .on_mouse_down_all({
                                 let view = cx.weak_entity();
                                 move |event, phase, hitbox, window, app| {
