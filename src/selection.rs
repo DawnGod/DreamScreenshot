@@ -8,21 +8,6 @@
 pub struct Point {
     pub x: f64,
     pub y: f64,
-    #[test]
-    fn rejects_non_finite_coordinates() {
-        assert!(SelectionRect::from_points(
-            Point { x: f64::NAN, y: 0.0 },
-            Point { x: 10.0, y: 10.0 },
-            100,
-            100,
-        ).is_none());
-
-        let invalid = SelectionRect {
-            rect: Rect { x: 0.0, y: 0.0, width: f64::INFINITY, height: 10.0 },
-        };
-        assert!(invalid.to_pixels(100, 100).is_none());
-    }
-
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -235,6 +220,21 @@ mod tests {
         assert_eq!(viewport.content, Rect { x: 0.0, y: 100.0, width: 400.0, height: 200.0 });
         assert!(viewport.to_image_point(Point { x: 200.0, y: 50.0 }).is_none());
         assert_eq!(viewport.to_image_point(Point { x: 200.0, y: 200.0 }), Some(Point { x: 400.0, y: 200.0 }));
+    }
+
+    #[test]
+    fn rejects_non_finite_coordinates() {
+        assert!(SelectionRect::from_points(
+            Point { x: f64::NAN, y: 0.0 },
+            Point { x: 10.0, y: 10.0 },
+            100,
+            100,
+        ).is_none());
+
+        let invalid = SelectionRect {
+            rect: Rect { x: 0.0, y: 0.0, width: f64::INFINITY, height: 10.0 },
+        };
+        assert!(invalid.to_pixels(100, 100).is_none());
     }
 
     #[test]
