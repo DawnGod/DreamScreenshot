@@ -985,9 +985,10 @@ fn paint_annotations(
                 let line = window
                     .text_system()
                     .shape_line(text.clone().into(), font_size, &[run], None);
+                let text_height = px((f32::from(font_size) * 1.25).max(12.0));
                 let _ = line.paint(
                     origin,
-                    window.line_height(),
+                    text_height,
                     TextAlign::Left,
                     None,
                     window,
@@ -995,9 +996,9 @@ fn paint_annotations(
                 );
                 if is_selected {
                     let width = px(
-                        (text.chars().count() as f32 * f32::from(font_size) * 0.75).max(8.0),
+                        (text.chars().count() as f32 * f32::from(font_size) * 0.85).max(8.0),
                     );
-                    let height = window.line_height();
+                    let height = text_height;
                     let mut highlight = PathBuilder::stroke(px(1.0));
                     highlight.move_to(origin);
                     highlight.line_to(point(origin.x + width, origin.y));
