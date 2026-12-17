@@ -1,7 +1,4 @@
-use gpui::{
-    prelude::*, Bounds, ClickEvent, DispatchPhase, Hitbox, MouseButton, MouseDownEvent,
-    MouseMoveEvent, MouseUpEvent, Pixels, Point as UiPoint, Window, Context,
-};
+use gpui::*;
 use std::path::PathBuf;
 
 use crate::{
@@ -495,9 +492,30 @@ impl Render for DreamScreenshotApp {
                                         .bg(rgba(0x55d6be18)),
                                 )
                             })
-                            .on_mouse_down_all(cx.listener(Self::begin_selection))
-                            .on_mouse_move_all(cx.listener(Self::update_selection_drag))
-                            .on_mouse_up_all(cx.listener(Self::finish_selection_drag)),
+                            .on_mouse_down_all({
+                                let view = cx.weak_entity();
+                                move |event, phase, hitbox, window, app| {
+                                    let _ = view.update_in(app, |this, window, cx| {
+                                        this.begin_selection(event, phase, hitbox, window, cx);
+                                    });
+                                }
+                            })
+                            .on_mouse_move_all({
+                                let view = cx.weak_entity();
+                                move |event, phase, hitbox, window, app| {
+                                    let _ = view.update_in(app, |this, window, cx| {
+                                        this.update_selection_drag(event, phase, hitbox, cx);
+                                    });
+                                }
+                            })
+                            .on_mouse_up_all({
+                                let view = cx.weak_entity();
+                                move |event, phase, hitbox, window, app| {
+                                    let _ = view.update_in(app, |this, window, cx| {
+                                        this.finish_selection_drag(event, phase, hitbox, cx);
+                                    });
+                                }
+                            }),
                     )
                     .child(
                         div()
