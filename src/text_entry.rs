@@ -369,7 +369,7 @@ impl EntityInputHandler for AnnotationTextEntry {
         &mut self,
         range_utf16: Option<Range<usize>>,
         new_text: &str,
-        _: Option<Range<usize>>,
+        new_selected_range_utf16: Option<Range<usize>>,
         _: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -379,12 +379,22 @@ impl EntityInputHandler for AnnotationTextEntry {
             .or(self.marked_range.clone())
             .unwrap_or(self.selected_range.clone());
         let start = range.start;
+        let selected_range = new_selected_range_utf16
+            .as_ref()
+            .map(|range| {
+                let selection_start = utf16_to_utf8_offset(new_text, range.start);
+                let selection_end = utf16_to_utf8_offset(new_text, range.end);
+                start + selection_start..start + selection_end
+            })
+            .unwrap_or_else(|| start + new_text.len()..start + new_text.len());
+
         self.replace_range(range, new_text, cx);
         self.marked_range = if new_text.is_empty() {
             None
         } else {
             Some(start..start + new_text.len())
         };
+        self.selected_range = selected_range;
         cx.notify();
     }
 
