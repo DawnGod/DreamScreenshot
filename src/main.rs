@@ -23,10 +23,10 @@ fn main() {
                 KeyBinding::new("right", key_actions::Right, Some("DreamScreenshotAnnotationText")),
                 KeyBinding::new("shift-left", key_actions::SelectLeft, Some("DreamScreenshotAnnotationText")),
                 KeyBinding::new("shift-right", key_actions::SelectRight, Some("DreamScreenshotAnnotationText")),
-                KeyBinding::new("cmd-a", key_actions::SelectAll, Some("DreamScreenshotAnnotationText")),
-                KeyBinding::new("cmd-v", key_actions::Paste, Some("DreamScreenshotAnnotationText")),
-                KeyBinding::new("cmd-c", key_actions::Copy, Some("DreamScreenshotAnnotationText")),
-                KeyBinding::new("cmd-x", key_actions::Cut, Some("DreamScreenshotAnnotationText")),
+                KeyBinding::new("ctrl-a", key_actions::SelectAll, Some("DreamScreenshotAnnotationText")),
+                KeyBinding::new("ctrl-v", key_actions::Paste, Some("DreamScreenshotAnnotationText")),
+                KeyBinding::new("ctrl-c", key_actions::Copy, Some("DreamScreenshotAnnotationText")),
+                KeyBinding::new("ctrl-x", key_actions::Cut, Some("DreamScreenshotAnnotationText")),
             ]);
 
             cx.open_window(WindowOptions::default(), |_, cx| {
