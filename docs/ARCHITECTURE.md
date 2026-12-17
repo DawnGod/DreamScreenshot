@@ -6,7 +6,7 @@ The project is split into independently testable service modules.
 - **capture**: monitor enumeration and display capture. The UI refreshes the monitor list and stores only the current enumeration index; capture re-enumerates before use to reduce stale-index errors. Cropping is performed by the image-document layer so all image sources share identical validation and coordinate semantics.
 - **image_document**: owns decoded image data, source metadata, managed preview files, crop operations, and PNG encoding.
 - **selection**: maps GPUI viewport coordinates to source-image pixels. Persisted selection geometry never depends on UI layout units.
-- **ocr**: local Tesseract adapter. TSV preserves text, confidence and word bounding boxes.
+- **ocr**: local Tesseract adapter. The UI runs OCR on the current selection or full image in a background task and displays recognized text. TSV preserves text, confidence and word bounding boxes; overlay rendering and language selection remain pending.
 - **annotation**: serializable image-coordinate primitives for rectangles, arrows, text and freehand paths.
 - **clipboard**: OS clipboard adapter. The initial portable implementation reads text and images.
 - **storage**: SQLite schema and clipboard-history operations.
