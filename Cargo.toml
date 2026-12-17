@@ -9,7 +9,6 @@ description = "Screenshot, OCR, annotation and local clipboard history"
 anyhow = "1"
 arboard = "3.6"
 chrono = { version = "0.4", features = ["serde"] }
-dirs = "6"
 gpui = { package = "gpui-ce", version = "0.3.0" }
 gpui_platform = { package = "gpui_ce_platform", version = "0.3.0", features = ["font-kit", "wayland", "x11"] }
 image = { version = "0.25", features = ["png", "jpeg", "webp"] }
