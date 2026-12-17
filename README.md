@@ -58,6 +58,10 @@ cargo run
 
 GPUI is consumed through the standalone GPUI Community Edition crates (`gpui-ce` and `gpui_ce_platform`); see the GPUI-CE documentation for platform build prerequisites.
 
+## Windows preview builds
+
+Pushes to phase-1/capture-image-selection create a Windows x64 preview build. The ZIP is attached to a GitHub pre-release and is also available as a 30-day Actions artifact. These builds are previews, not stable releases. OCR requires a separately installed Tesseract runtime and language data.
+
 ## Privacy
 
 Clipboard history is intended to remain local in the user's application data directory. No network synchronization is implemented.
