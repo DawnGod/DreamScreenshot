@@ -34,7 +34,7 @@ Test macOS screen-recording permissions, Linux Wayland portal behavior, Windows 
 ## Milestones
 
 1. **Capture and image selection** — monitor capture and selection UI, image import, image-document lifecycle, coordinate mapping, drag selection, and crop workflow. Windows/Linux CI passes; real multi-monitor and DPI behavior still needs manual verification.
-2. **OCR and annotations** — render OCR word boxes and annotation primitives in a GPUI canvas, with editing and selection-to-OCR flow.
+2. **OCR and annotations** — initial selection/full-image OCR action and text output are connected. Next: render OCR word boxes and annotation primitives in a GPUI canvas, add language selection, editing, and richer selection-to-OCR flow.
 3. **Clipboard service** — add background polling, shutdown lifecycle, robust content hashing, and native HTML/RTF/file-list adapters.
 4. **Storage hardening** — add SQLite migrations, FTS5 search, retention settings, and sensitive-content filters.
 5. **Release readiness** — verify macOS permissions and behavior, DPI scaling, packaging, and install/update paths.
