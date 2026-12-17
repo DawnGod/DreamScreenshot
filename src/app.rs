@@ -528,3 +528,58 @@ impl Render for DreamScreenshotApp {
             )
     }
 }
+
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use gpui::{point, px, size};
+
+    fn canvas_bounds() -> Bounds<Pixels> {
+        Bounds::new(
+            point(px(10.), px(20.)),
+            size(px(400.), px(400.)),
+        )
+    }
+
+    #[test]
+    fn pointer_maps_through_letterboxed_image_viewport() {
+        // An 800x400 image is displayed at 400x200, centered vertically.
+        let mapped = image_point_at(
+            point(px(210.), px(220.)),
+            canvas_bounds(),
+            800,
+            400,
+            false,
+        ).unwrap();
+
+        assert!((mapped.x - 400.0).abs() < 0.01);
+        assert!((mapped.y - 200.0).abs() < 0.01);
+    }
+
+    #[test]
+    fn pointer_down_in_letterbox_is_rejected() {
+        // Local y=50 is in the top letterbox band (the image begins at y=100).
+        assert!(image_point_at(
+            point(px(210.), px(70.)),
+            canvas_bounds(),
+            800,
+            400,
+            false,
+        ).is_none());
+    }
+
+    #[test]
+    fn active_drag_clamps_pointer_to_image_edge() {
+        let mapped = image_point_at(
+            point(px(900.), px(900.)),
+            canvas_bounds(),
+            800,
+            400,
+            true,
+        ).unwrap();
+
+        assert!((mapped.x - 800.0).abs() < 0.01);
+        assert!((mapped.y - 400.0).abs() < 0.01);
+    }
+}
