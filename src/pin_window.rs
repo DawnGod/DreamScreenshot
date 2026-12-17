@@ -49,11 +49,15 @@ impl Render for PinnedImageWindow {
                         cx.notify();
                     }))
                     .child(
-                        img(preview)
+                        div()
                             .size_full()
-                            .object_fit(ObjectFit::Contain)
                             .scale(scale)
-                            .opacity(opacity),
+                            .child(
+                                img(preview)
+                                    .size_full()
+                                    .object_fit(ObjectFit::Contain)
+                                    .opacity(opacity),
+                            ),
                     ),
             )
             .child(

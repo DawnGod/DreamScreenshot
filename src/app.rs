@@ -1719,6 +1719,7 @@ impl Render for DreamScreenshotApp {
                 ImageOrigin::ScreenCapture { monitor_name, .. } => {
                     format!("屏幕捕获：{monitor_name}")
                 }
+                ImageOrigin::Clipboard { .. } => "系统剪贴板图像".to_owned(),
                 ImageOrigin::Derived { parent_id } => format!("裁剪结果 · 来源 {parent_id}"),
             });
 
