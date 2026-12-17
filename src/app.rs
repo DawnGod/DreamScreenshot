@@ -2,7 +2,7 @@ use gpui::{
     canvas, point, prelude::*, div, img, px, rgb, rgba, Bounds, ClickEvent, Context,
     DispatchPhase, FontWeight, Hitbox, MouseButton, MouseDownEvent, MouseMoveEvent,
     MouseUpEvent, ObjectFit, PathBuilder, Pixels, Point as UiPoint, TextAlign, TextRun,
-    Window,
+    Window, hsla,
 };
 use std::path::PathBuf;
 
@@ -837,6 +837,27 @@ fn annotation_color(color: &str) -> u32 {
     u32::from_str_radix(color, 16).unwrap_or(0xff595e) & 0x00ff_ffff
 }
 
+fn color_to_hsla(color: u32) -> gpui::Hsla {
+    let red = ((color >> 16) & 0xff) as f32 / 255.0;
+    let green = ((color >> 8) & 0xff) as f32 / 255.0;
+    let blue = (color & 0xff) as f32 / 255.0;
+    let max = red.max(green).max(blue);
+    let min = red.min(green).min(blue);
+    let delta = max - min;
+    let lightness = (max + min) * 0.5;
+    let saturation = if delta == 0.0 { 0.0 } else {
+        delta / (1.0 - (2.0 * lightness - 1.0).abs())
+    };
+    let hue = if delta == 0.0 { 0.0 } else if max == red {
+        ((green - blue) / delta).rem_euclid(6.0) / 6.0
+    } else if max == green {
+        ((blue - red) / delta + 2.0) / 6.0
+    } else {
+        ((red - green) / delta + 4.0) / 6.0
+    };
+    hsla(hue, saturation, lightness, 1.0)
+}
+
 fn image_to_ui_point(
     viewport: ImageViewport,
     bounds: Bounds<Pixels>,
@@ -977,14 +998,12 @@ fn paint_annotations(
                 let run = TextRun {
                     len: text.len(),
                     font: text_style.font(),
-                    color: rgb(color).into(),
-                    background_color: None,
-                    underline: None,
-                    strikethrough: None,
+                    color: color_to_hsla(color),
+                    ..Default::default()
                 };
                 let line = window
                     .text_system()
-                    .shape_line(text.clone().into(), font_size, &[run], None);
+                    .shape_line(text.clone().into(), font_size, &[run]);
                 let text_height = px((f32::from(font_size) * 1.25).max(12.0));
                 let _ = line.paint(
                     origin,
