@@ -228,7 +228,7 @@ impl DreamScreenshotApp {
         let Some(index) = self.annotations.iter().position(|item| item.id == selected) else {
             return;
         };
-        let is_text = matches!(self.annotations[index].kind, AnnotationKind::Text { .. });
+        let is_text = matches!(&self.annotations[index].kind, AnnotationKind::Text { .. });
         if !is_text {
             return;
         }
@@ -498,7 +498,7 @@ impl DreamScreenshotApp {
                 } else if let Some(index) = self.selected_annotation.and_then(|selected| {
                     self.annotations.iter().position(|annotation| annotation.id == selected)
                 }).filter(|index| {
-                    matches!(self.annotations[*index].kind, AnnotationKind::Text { .. })
+                    matches!(&self.annotations[*index].kind, AnnotationKind::Text { .. })
                 }) {
                     let same_text = matches!(
                         &self.annotations[index].kind,
@@ -1765,7 +1765,7 @@ impl Render for DreamScreenshotApp {
                                     self.selected_annotation.and_then(|id| {
                                         self.annotations.iter().find(|annotation| annotation.id == id)
                                     }).is_some_and(|annotation| {
-                                        matches!(annotation.kind, AnnotationKind::Text { .. })
+                                        matches!(&annotation.kind, AnnotationKind::Text { .. })
                                     }),
                                     |row| row.child(
                                         div()
