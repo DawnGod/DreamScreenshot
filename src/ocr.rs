@@ -78,9 +78,9 @@ mod tests {
     #[test]
     fn parses_word_rows_and_joins_text() {
         let tsv = concat!(
-            "level\\tpage_num\\tblock_num\\tpar_num\\tline_num\\tword_num\\tleft\\ttop\\twidth\\theight\\tconf\\ttext\\n",
-            "5\\t1\\t1\\t1\\t1\\t1\\t12\\t24\\t80\\t18\\t96.5\\tHello\\n",
-            "5\\t1\\t1\\t1\\t1\\t2\\t100\\t24\\t52\\t18\\t88.0\\tworld\\n"
+            "level\tpage_num\tblock_num\tpar_num\tline_num\tword_num\tleft\ttop\twidth\theight\tconf\ttext\n",
+            "5\t1\t1\t1\t1\t1\t12\t24\t80\t18\t96.5\tHello\n",
+            "5\t1\t1\t1\t1\t2\t100\t24\t52\t18\t88.0\tworld\n"
         );
         let result = parse_tsv(tsv).unwrap();
 
@@ -96,10 +96,10 @@ mod tests {
     #[test]
     fn ignores_non_word_rows_and_low_confidence_rows() {
         let tsv = concat!(
-            "level\\tpage_num\\tblock_num\\tpar_num\\tline_num\\tword_num\\tleft\\ttop\\twidth\\theight\\tconf\\ttext\\n",
-            "4\\t1\\t1\\t1\\t1\\t0\\t0\\t0\\t200\\t20\\t-1\\t\\n",
-            "5\\t1\\t1\\t1\\t1\\t1\\t0\\t0\\t20\\t20\\t-1\\tnoise\\n",
-            "5\\t1\\t1\\t1\\t1\\t2\\t2\\t3\\t30\\t12\\t75.0\\tvalid\\n"
+            "level\tpage_num\tblock_num\tpar_num\tline_num\tword_num\tleft\ttop\twidth\theight\tconf\ttext\n",
+            "4\t1\t1\t1\t1\t0\t0\t0\t200\t20\t-1\t\n",
+            "5\t1\t1\t1\t1\t1\t0\t0\t20\t20\t-1\tnoise\n",
+            "5\t1\t1\t1\t1\t2\t2\t3\t30\t12\t75.0\tvalid\n"
         );
         let result = parse_tsv(tsv).unwrap();
 
