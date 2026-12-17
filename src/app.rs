@@ -777,11 +777,9 @@ impl DreamScreenshotApp {
                         x: end.x as f32,
                         y: end.y as f32,
                     });
-                    (self.annotation_freehand_points.len() >= 2).then_some(
-                        AnnotationKind::Freehand {
-                            points: self.annotation_freehand_points.clone(),
-                        },
-                    )
+                    let points = self.annotation_freehand_points.clone();
+                    (polyline_length(&points) >= 2.0)
+                        .then_some(AnnotationKind::Freehand { points })
                 }
                 _ => None,
             };
@@ -1014,6 +1012,17 @@ fn image_point_at(
     viewport.to_image_point(local)
 }
 
+
+fn polyline_length(points: &[AnnotationPoint]) -> f32 {
+    points
+        .windows(2)
+        .map(|segment| {
+            let dx = segment[1].x - segment[0].x;
+            let dy = segment[1].y - segment[0].y;
+            dx.hypot(dy)
+        })
+        .sum()
+}
 
 fn estimated_text_width(text: &str, font_size: f32) -> f32 {
     text.chars()
@@ -2281,6 +2290,26 @@ mod annotation_move_tests {
             }
             _ => panic!("expected rectangle annotation"),
         }
+    }
+
+    #[test]
+    fn zero_length_freehand_stroke_is_rejected_by_length_rule() {
+        let point = AnnotationPoint { x: 12.0, y: 18.0 };
+        assert_eq!(polyline_length(&[point, point]), 0.0);
+        assert!(polyline_length(&[
+            point,
+            AnnotationPoint { x: 13.0, y: 18.0 },
+        ]) < 2.0);
+        assert!(polyline_length(&[
+            point,
+            AnnotationPoint { x: 14.0, y: 18.0 },
+        ]) >= 2.0);
+    }
+
+    #[test]
+    fn cjk_text_width_estimate_uses_full_em_width() {
+        assert_eq!(estimated_text_width("中文", 24.0), 48.0);
+        assert!((estimated_text_width("AB", 20.0) - 26.0).abs() < 0.001);
     }
 
     #[test]
