@@ -884,8 +884,8 @@ fn paint_annotations(
                 }
                 let left = *x;
                 let top = *y;
-                let right = x + width;
-                let bottom = y + height;
+                let right = *x + *width;
+                let bottom = *y + *height;
                 let mut path = PathBuilder::stroke(stroke_width);
                 path.move_to(image_to_ui_point(viewport, bounds, left, top));
                 path.line_to(image_to_ui_point(viewport, bounds, right, top));
@@ -972,7 +972,7 @@ fn paint_annotations(
                     continue;
                 }
                 let origin = image_to_ui_point(viewport, bounds, *x, *y);
-                let font_size = px((font_size * viewport.scale as f32).clamp(8.0, 96.0));
+                let font_size = px((*font_size * viewport.scale as f32).clamp(8.0, 96.0));
                 let text_style = window.text_style();
                 let run = TextRun {
                     len: text.len(),
@@ -1780,6 +1780,9 @@ impl Render for DreamScreenshotApp {
                                             );
                                         },
                                     )
+                                    .absolute()
+                                    .left(px(0.))
+                                    .top(px(0.))
                                     .size_full(),
                                 )
                             })
