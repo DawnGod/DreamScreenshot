@@ -131,6 +131,7 @@ fn main() {
                 KeyBinding::new("ctrl-s", capture_overlay::SaveCapture, Some("DreamScreenshotCaptureOverlay")),
                 KeyBinding::new("ctrl-t", capture_overlay::PinCapture, Some("DreamScreenshotCaptureOverlay")),
                 KeyBinding::new("ctrl-a", capture_overlay::SelectAllCapture, Some("DreamScreenshotCaptureOverlay")),
+                KeyBinding::new("ctrl-z", capture_overlay::UndoCapture, Some("DreamScreenshotCaptureOverlay")),
                 KeyBinding::new("escape", pin_window::ClosePinnedImage, Some("DreamScreenshotPinnedImage")),
             ]);
 
