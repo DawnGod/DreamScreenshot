@@ -711,7 +711,6 @@ impl DreamScreenshotApp {
 impl Render for DreamScreenshotApp {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let preview = self.preview_path.clone();
-        let has_image = self.document.is_some();
         let active_tool = self.active_tool;
         let input_entity = cx.entity();
         let input_focus = self.text_focus.clone();

@@ -86,18 +86,19 @@ mod windows {
         Foundation::{GetLastError, HWND, LPARAM, LRESULT, POINT, WPARAM},
         Graphics::Gdi::{
             BI_RGB, BITMAPINFO, BITMAPINFOHEADER, BeginPaint, CreatePen, DIB_RGB_COLORS,
-            DeleteObject, EndPaint, GetStockObject, IntersectClipRect, NULL_BRUSH, PAINTSTRUCT,
-            PS_SOLID, RGBQUAD, Rectangle, RestoreDC, SRCCOPY, SaveDC, SelectObject, StretchDIBits,
+            DeleteObject, EndPaint, GetStockObject, IntersectClipRect, InvalidateRect, NULL_BRUSH,
+            PAINTSTRUCT, PS_SOLID, RGBQUAD, Rectangle, RestoreDC, SRCCOPY, SaveDC, SelectObject,
+            StretchDIBits,
         },
         System::LibraryLoader::GetModuleHandleW,
         UI::{
             HiDpi::SetThreadDpiAwarenessContext,
-            Input::KeyboardAndMouse::{ReleaseCapture, SetCapture, VK_ESCAPE, VK_RETURN},
+            Input::KeyboardAndMouse::{ReleaseCapture, SetCapture, SetFocus, VK_ESCAPE, VK_RETURN},
             WindowsAndMessaging::{
                 CREATESTRUCTW, CS_HREDRAW, CS_VREDRAW, CreateWindowExW, DefWindowProcW,
                 DestroyWindow, DispatchMessageW, GWLP_USERDATA, GetCursorPos, GetMessageW,
-                GetWindowLongPtrW, HWND_TOPMOST, IDC_CROSS, InvalidateRect, LoadCursorW, MSG,
-                PostQuitMessage, RegisterClassW, SW_SHOW, SWP_SHOWWINDOW, SetCursor, SetFocus,
+                GetWindowLongPtrW, HWND_TOPMOST, IDC_CROSS, LoadCursorW, MSG,
+                PostQuitMessage, RegisterClassW, SW_SHOW, SWP_SHOWWINDOW, SetCursor,
                 SetForegroundWindow, SetWindowLongPtrW, SetWindowPos, ShowWindow, TranslateMessage,
                 UnregisterClassW, WM_DESTROY, WM_ERASEBKGND, WM_KEYDOWN, WM_LBUTTONDOWN,
                 WM_LBUTTONUP, WM_MOUSEMOVE, WM_NCCREATE, WM_PAINT, WM_RBUTTONDOWN, WM_SETCURSOR,
@@ -336,21 +337,23 @@ mod windows {
             }],
         };
 
-        StretchDIBits(
-            hdc,
-            0,
-            0,
-            state.width,
-            state.height,
-            0,
-            0,
-            state.width,
-            state.height,
-            pixels.as_ptr() as *const c_void,
-            &mut info,
-            DIB_RGB_COLORS,
-            SRCCOPY,
-        );
+        unsafe {
+            StretchDIBits(
+                hdc,
+                0,
+                0,
+                state.width,
+                state.height,
+                0,
+                0,
+                state.width,
+                state.height,
+                pixels.as_ptr() as *const c_void,
+                &mut info,
+                DIB_RGB_COLORS,
+                SRCCOPY,
+            );
+        }
     }
 
     unsafe extern "system" fn selector_window_proc(
