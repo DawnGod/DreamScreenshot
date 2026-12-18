@@ -37,7 +37,7 @@ Test macOS screen-recording permissions, Linux Wayland portal behavior, Windows 
 ## Milestones
 
 1. **Capture and image selection** — monitor enumeration, image import/capture, source-pixel selection, crop, window snapping, and the F1 overlay are connected. The F1 workflow currently captures the primary display only; multi-monitor capture-overlay support and real mixed-DPI verification remain.
-2. **OCR and annotations** — selection/full-image OCR, Tesseract language discovery, word-box overlays, and rectangle/arrow/freehand/text annotation editing are connected. Ellipse, marker, mosaic, blur, eraser, and persistent annotation projects remain.
+2. **OCR and annotations** — selection/full-image OCR, Tesseract language discovery, word-box overlays, and rectangle/ellipse/arrow/freehand/text annotation editing are connected. Marker, mosaic, blur, eraser, and persistent annotation projects remain.
 3. **Clipboard and pins** — F3 supports image and plain-text pins, with zoom, opacity, rotation, and flips; a SQLite-backed text/image history tab is connected. HTML/RTF/file lists, click-through, pin groups, and automatic restore remain.
 4. **Storage hardening** — migrations, FTS5 search, configurable retention, sensitive-content exclusions, and database backup/restore remain.
 5. **Release readiness** — verify multi-monitor and mixed-DPI behavior on real Windows hardware, install/update paths, and application signing.

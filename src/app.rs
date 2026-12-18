@@ -2207,6 +2207,25 @@ mod annotation_tests {
             ImagePoint { x: 150.0, y: 150.0 }
         ));
 
+        let ellipse = Annotation::new(
+            AnnotationKind::Ellipse {
+                x: 20.0,
+                y: 20.0,
+                width: 80.0,
+                height: 40.0,
+            },
+            "8ac926",
+            2.0,
+        );
+        assert!(annotation_hit_test(
+            &ellipse,
+            ImagePoint { x: 60.0, y: 20.0 }
+        ));
+        assert!(!annotation_hit_test(
+            &ellipse,
+            ImagePoint { x: 10.0, y: 10.0 }
+        ));
+
         let arrow = Annotation::new(
             AnnotationKind::Arrow {
                 from_x: 0.0,
@@ -3182,6 +3201,30 @@ mod annotation_move_tests {
                 assert_eq!((x, y, width, height), (60.0, 0.0, 40.0, 50.0));
             }
             _ => panic!("expected rectangle annotation"),
+        }
+    }
+
+    #[test]
+    fn ellipse_translation_preserves_geometry_and_stays_within_image() {
+        let ellipse = Annotation::new(
+            AnnotationKind::Ellipse {
+                x: 20.0,
+                y: 30.0,
+                width: 40.0,
+                height: 20.0,
+            },
+            "ffca3a",
+            3.0,
+        );
+        let (dx, dy) = constrained_annotation_delta(&ellipse, 80.0, -60.0, 100, 100);
+        assert_eq!((dx, dy), (40.0, -30.0));
+
+        let moved = translate_annotation(&ellipse, dx, dy);
+        match moved.kind {
+            AnnotationKind::Ellipse { x, y, width, height } => {
+                assert_eq!((x, y, width, height), (60.0, 0.0, 40.0, 20.0));
+            }
+            _ => panic!("expected ellipse annotation"),
         }
     }
 
