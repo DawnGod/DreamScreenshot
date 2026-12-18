@@ -1076,3 +1076,25 @@ impl Render for PinnedImageView {
         )
     }
 }
+
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn utf16_and_utf8_offsets_handle_cjk_and_supplementary_characters() {
+        let text = "A中😊B";
+        assert_eq!(utf8_to_utf16_offset(text, 0), 0);
+        assert_eq!(utf8_to_utf16_offset(text, 1), 1);
+        assert_eq!(utf8_to_utf16_offset(text, 4), 2);
+        assert_eq!(utf8_to_utf16_offset(text, 8), 4);
+
+        assert_eq!(utf16_to_utf8_offset(text, 0), 0);
+        assert_eq!(utf16_to_utf8_offset(text, 1), 1);
+        assert_eq!(utf16_to_utf8_offset(text, 2), 4);
+        // An offset inside a surrogate pair is normalized to the next UTF-8 boundary.
+        assert_eq!(utf16_to_utf8_offset(text, 3), 8);
+        assert_eq!(utf16_to_utf8_offset(text, 4), 8);
+    }
+}
