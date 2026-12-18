@@ -68,8 +68,8 @@ struct SelectionRect {
 
 #[cfg(target_os = "windows")]
 mod windows {
-    use super::{normalize_selection, SelectionRect};
-    use anyhow::{bail, Context, Result};
+    use super::{SelectionRect, normalize_selection};
+    use anyhow::{Context, Result, bail};
     use image::{DynamicImage, RgbaImage};
     use std::{
         ffi::c_void,
@@ -79,24 +79,23 @@ mod windows {
     use windows_sys::Win32::{
         Foundation::{GetLastError, HWND, LPARAM, LRESULT, POINT, WPARAM},
         Graphics::Gdi::{
-            BeginPaint, CreatePen, DeleteObject, EndPaint, GetStockObject, IntersectClipRect,
-            Rectangle, RestoreDC, SaveDC, SelectObject, StretchDIBits, BITMAPINFO,
-            BITMAPINFOHEADER, PAINTSTRUCT, RGBQUAD, BI_RGB, DIB_RGB_COLORS, NULL_BRUSH, PS_SOLID,
-            SRCCOPY,
+            BI_RGB, BITMAPINFO, BITMAPINFOHEADER, BeginPaint, CreatePen, DIB_RGB_COLORS,
+            DeleteObject, EndPaint, GetStockObject, IntersectClipRect, NULL_BRUSH, PAINTSTRUCT,
+            PS_SOLID, RGBQUAD, Rectangle, RestoreDC, SRCCOPY, SaveDC, SelectObject, StretchDIBits,
         },
         System::LibraryLoader::GetModuleHandleW,
         UI::{
             HiDpi::SetThreadDpiAwarenessContext,
             Input::KeyboardAndMouse::{ReleaseCapture, SetCapture, VK_ESCAPE, VK_RETURN},
             WindowsAndMessaging::{
-                GetCursorPos, CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW,
-                GetMessageW, GetWindowLongPtrW, InvalidateRect, LoadCursorW, PostQuitMessage,
-                RegisterClassW, SetCursor, SetFocus, SetForegroundWindow, SetWindowLongPtrW,
-                SetWindowPos, ShowWindow, TranslateMessage, UnregisterClassW, CREATESTRUCTW,
-                GWLP_USERDATA, IDC_CROSS, MSG, SW_SHOW, SWP_SHOWWINDOW, WNDCLASSW, WS_EX_TOOLWINDOW,
-                WS_EX_TOPMOST, WS_POPUP, WM_DESTROY, WM_ERASEBKGND, WM_KEYDOWN, WM_LBUTTONDOWN,
+                CREATESTRUCTW, CS_HREDRAW, CS_VREDRAW, CreateWindowExW, DefWindowProcW,
+                DestroyWindow, DispatchMessageW, GWLP_USERDATA, GetCursorPos, GetMessageW,
+                GetWindowLongPtrW, HWND_TOPMOST, IDC_CROSS, InvalidateRect, LoadCursorW, MSG,
+                PostQuitMessage, RegisterClassW, SW_SHOW, SWP_SHOWWINDOW, SetCursor, SetFocus,
+                SetForegroundWindow, SetWindowLongPtrW, SetWindowPos, ShowWindow, TranslateMessage,
+                UnregisterClassW, WM_DESTROY, WM_ERASEBKGND, WM_KEYDOWN, WM_LBUTTONDOWN,
                 WM_LBUTTONUP, WM_MOUSEMOVE, WM_NCCREATE, WM_PAINT, WM_RBUTTONDOWN, WM_SETCURSOR,
-                CS_HREDRAW, CS_VREDRAW, HWND_TOPMOST,
+                WNDCLASSW, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
             },
         },
     };
@@ -144,8 +143,10 @@ mod windows {
         origin_y: i32,
     ) -> Result<Option<DynamicImage>> {
         let original = image.to_rgba8();
-        let width = i32::try_from(original.width()).context("desktop image width exceeds Win32 limits")?;
-        let height = i32::try_from(original.height()).context("desktop image height exceeds Win32 limits")?;
+        let width =
+            i32::try_from(original.width()).context("desktop image width exceeds Win32 limits")?;
+        let height = i32::try_from(original.height())
+            .context("desktop image height exceeds Win32 limits")?;
         if width <= 0 || height <= 0 {
             bail!("captured desktop image has invalid dimensions");
         }
@@ -182,7 +183,9 @@ mod windows {
             .collect();
         let instance = unsafe { GetModuleHandleW(null()) };
         if instance.is_null() {
-            bail!("GetModuleHandleW failed with Windows error {}", unsafe { GetLastError() });
+            bail!("GetModuleHandleW failed with Windows error {}", unsafe {
+                GetLastError()
+            });
         }
 
         let window_class = WNDCLASSW {
@@ -198,7 +201,9 @@ mod windows {
             lpszClassName: class_name.as_ptr(),
         };
         if unsafe { RegisterClassW(&window_class) } == 0 {
-            bail!("RegisterClassW failed with Windows error {}", unsafe { GetLastError() });
+            bail!("RegisterClassW failed with Windows error {}", unsafe {
+                GetLastError()
+            });
         }
 
         let state_ptr = (&mut *state) as *mut SelectorState as *const c_void;
@@ -276,9 +281,14 @@ mod windows {
         let Some(rect) = state.completed.then(|| state.selection()).flatten() else {
             return Ok(None);
         };
-        let selected =
-            image::imageops::crop_imm(&state.original, rect.left, rect.top, rect.width, rect.height)
-                .to_image();
+        let selected = image::imageops::crop_imm(
+            &state.original,
+            rect.left,
+            rect.top,
+            rect.width,
+            rect.height,
+        )
+        .to_image();
         Ok(Some(DynamicImage::ImageRgba8(selected)))
     }
 
@@ -293,7 +303,11 @@ mod windows {
         pixels
     }
 
-    unsafe fn paint_dib(hdc: windows_sys::Win32::Graphics::Gdi::HDC, state: &SelectorState, pixels: &[u8]) {
+    unsafe fn paint_dib(
+        hdc: windows_sys::Win32::Graphics::Gdi::HDC,
+        state: &SelectorState,
+        pixels: &[u8],
+    ) {
         let mut info = BITMAPINFO {
             bmiHeader: BITMAPINFOHEADER {
                 biSize: size_of::<BITMAPINFOHEADER>() as u32,
