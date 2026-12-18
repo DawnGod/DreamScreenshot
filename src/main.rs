@@ -20,7 +20,7 @@ fn main() {
                 focus: true,
                 ..Default::default()
             },
-            |_, cx| cx.new(|cx| app::DreamScreenshotApp::new(cx)),
+            |window, cx| cx.new(|cx| app::DreamScreenshotApp::new(window, cx)),
         )
         .expect("failed to open DreamScreenshot window");
         cx.activate(true);
