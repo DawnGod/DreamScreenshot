@@ -14,7 +14,7 @@ use crate::{
 };
 
 const PAGE_PADDING: f32 = 18.0;
-const PREVIEW_TOP: f32 = 250.0;
+const PREVIEW_TOP: f32 = 246.0;
 const PREVIEW_BOTTOM: f32 = 18.0;
 
 actions!(
@@ -1063,6 +1063,8 @@ fn tool_button(
         .rounded(px(7.0))
         .bg(if active { rgb(0x49699a) } else { rgb(0x354b70) })
         .text_color(rgb(0xffffff))
+        .text_size(px(14.0))
+        .line_height(px(18.0))
         .cursor_pointer()
         .on_click(click)
         .child(label)
