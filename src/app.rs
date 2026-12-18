@@ -14,7 +14,7 @@ use crate::{
 };
 
 const PAGE_PADDING: f32 = 18.0;
-const PREVIEW_TOP: f32 = 242.0;
+const PREVIEW_TOP: f32 = 250.0;
 const PREVIEW_BOTTOM: f32 = 18.0;
 
 actions!(
