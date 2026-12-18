@@ -12,6 +12,7 @@ use std::{
 };
 
 use crate::{
+    capture::WindowRegion,
     image_document::ImageDocument,
     selection::{ImageViewport, Point, Rect, SelectionRect},
     clipboard,
@@ -34,11 +35,18 @@ pub struct CaptureOverlay {
     selection: Option<SelectionRect>,
     status: Option<String>,
     cursor: Option<Point>,
+    window_regions: Vec<WindowRegion>,
+    hovered_window: Option<usize>,
+    window_candidate: Option<usize>,
     capture_active: Arc<AtomicBool>,
 }
 
 impl CaptureOverlay {
-    pub fn new(document: ImageDocument, capture_active: Arc<AtomicBool>) -> Self {
+    pub fn new(
+        document: ImageDocument,
+        capture_active: Arc<AtomicBool>,
+        window_regions: Vec<WindowRegion>,
+    ) -> Self {
         Self {
             document,
             drag_start: None,
@@ -46,8 +54,50 @@ impl CaptureOverlay {
             selection: None,
             status: None,
             cursor: None,
+            window_regions,
+            hovered_window: None,
+            window_candidate: None,
             capture_active,
         }
+    }
+
+    fn window_at(&self, point: Point) -> Option<usize> {
+        self.window_regions.iter().position(|region| {
+            let left = f64::from(region.x);
+            let top = f64::from(region.y);
+            let right = left + f64::from(region.width);
+            let bottom = top + f64::from(region.height);
+            point.x >= left && point.x < right && point.y >= top && point.y < bottom
+        })
+    }
+
+    fn hovered_window_ui_rect(
+        &self,
+        bounds: Bounds<gpui::Pixels>,
+    ) -> Option<(f32, f32, f32, f32)> {
+        let region = self.window_regions.get(self.hovered_window?)?;
+        let viewport = ImageViewport::contain(
+            Rect {
+                x: 0.0,
+                y: 0.0,
+                width: f64::from(bounds.size.width),
+                height: (f64::from(bounds.size.height) - 84.0).max(1.0),
+            },
+            self.document.width(),
+            self.document.height(),
+        )?;
+        Some((
+            (viewport.content.x + f64::from(region.x) * viewport.scale) as f32,
+            (viewport.content.y + f64::from(region.y) * viewport.scale) as f32,
+            (f64::from(region.width) * viewport.scale) as f32,
+            (f64::from(region.height) * viewport.scale) as f32,
+        ))
+    }
+
+    fn hovered_window_label(&self) -> Option<String> {
+        self.window_regions.get(self.hovered_window?).map(|region| {
+            format!("窗口：{}", region.title)
+        })
     }
 
     fn selected_document(&self) -> anyhow::Result<ImageDocument> {
@@ -101,6 +151,8 @@ impl CaptureOverlay {
         );
         self.drag_start = None;
         self.drag_current = None;
+        self.window_candidate = None;
+        self.hovered_window = None;
         self.status = Some("已选择整个屏幕。Enter 复制，Ctrl+S 保存，Ctrl+T 贴图。".into());
         cx.notify();
     }
@@ -267,10 +319,14 @@ impl CaptureOverlay {
             self.document.height(),
             false,
         ) {
+            let hovered_window = self.window_at(point);
             self.cursor = Some(point);
+            self.hovered_window = hovered_window;
+            self.window_candidate = hovered_window;
             self.drag_start = Some(point);
             self.drag_current = Some(point);
             self.selection = None;
+            self.status = None;
             let _ = window;
         }
     }
@@ -299,6 +355,12 @@ impl CaptureOverlay {
         self.cursor = Some(point);
         if self.drag_start.is_some() {
             self.drag_current = Some(point);
+        } else {
+            let hovered = self.window_at(point);
+            if self.hovered_window != hovered {
+                self.hovered_window = hovered;
+                self.status = None;
+            }
         }
         cx.notify();
     }
@@ -328,6 +390,41 @@ impl CaptureOverlay {
 
         self.drag_current = None;
         self.cursor = end;
+        let is_click = end.is_some_and(|end| {
+            let dx = end.x - start.x;
+            let dy = end.y - start.y;
+            dx * dx + dy * dy <= 16.0
+        });
+
+        if is_click {
+            if let Some(index) = self.window_candidate.take() {
+                if let Some(region) = self.window_regions.get(index) {
+                    self.selection = SelectionRect::from_points(
+                        Point {
+                            x: f64::from(region.x),
+                            y: f64::from(region.y),
+                        },
+                        Point {
+                            x: f64::from(region.x + region.width),
+                            y: f64::from(region.y + region.height),
+                        },
+                        self.document.width(),
+                        self.document.height(),
+                    );
+                    self.status = Some(format!(
+                        "已选中窗口：{} · {} × {} px",
+                        region.title,
+                        region.width,
+                        region.height,
+                    ));
+                    self.hovered_window = Some(index);
+                    cx.notify();
+                    return;
+                }
+            }
+        }
+
+        self.window_candidate = None;
         self.selection = end.and_then(|end| {
             SelectionRect::from_points(
                 start,
@@ -336,6 +433,7 @@ impl CaptureOverlay {
                 self.document.height(),
             )
         });
+        self.status = None;
         cx.notify();
     }
 
@@ -393,13 +491,19 @@ impl Render for CaptureOverlay {
         let selection_ui = self.selection_ui_rect(bounds);
         let current_selection = self.current_selection();
         let has_selection = current_selection.is_some();
+        let hovered_window_ui = if self.selection.is_none() && self.drag_start.is_none() {
+            self.hovered_window_ui_rect(bounds)
+        } else {
+            None
+        };
+        let visual_selection_ui = selection_ui.or(hovered_window_ui);
         let selection_details = current_selection.map(|selection| {
             format!(
                 "{} × {} px",
                 selection.rect.width.round() as u32,
                 selection.rect.height.round() as u32,
             )
-        });
+        }).or_else(|| self.hovered_window_label());
         let cursor_ui = self.cursor_ui_position(bounds);
 
         div()
@@ -447,7 +551,7 @@ impl Render for CaptureOverlay {
                     .top(px(0.0))
                     .right(px(0.0))
                     .bottom(px(84.0));
-                if let Some((x, y, width, height)) = selection_ui {
+                if let Some((x, y, width, height)) = visual_selection_ui {
                     let screen_width = f32::from(bounds.size.width);
                     let content_height = (f32::from(bounds.size.height) - 84.0).max(1.0);
                     let shade_color = rgba(0x00000058);
@@ -604,7 +708,8 @@ impl Render for CaptureOverlay {
                             )),
                     ),
             )
-            .when_some(selection_ui, |root, (x, y, width, height)| {
+            .when_some(visual_selection_ui, |root, (x, y, width, height)| {
+                let is_actual_selection = selection_ui.is_some();
                 root.child(
                     div()
                         .absolute()
@@ -613,8 +718,16 @@ impl Render for CaptureOverlay {
                         .w(px(width))
                         .h(px(height))
                         .border_2()
-                        .border_color(rgb(0x55d6be))
-                        .bg(rgba(0x55d6be12)),
+                        .border_color(if is_actual_selection {
+                            rgb(0x55d6be)
+                        } else {
+                            rgb(0xf6c85f)
+                        })
+                        .bg(if is_actual_selection {
+                            rgba(0x55d6be12)
+                        } else {
+                            rgba(0xf6c85f10)
+                        }),
                 )
             })
             .when_some(cursor_ui, |root, (x, y)| {
