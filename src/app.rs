@@ -1,5 +1,5 @@
-use gpui::*;
 use gpui::prelude::*;
+use gpui::*;
 use image::DynamicImage;
 use std::{path::PathBuf, time::Duration};
 use uuid::Uuid;
@@ -537,8 +537,7 @@ impl DreamScreenshotApp {
         };
 
         let pin_title = format!("DreamScreenshot-Pin-{}", Uuid::new_v4());
-        let bounds =
-            WindowBounds::Windowed(Bounds::centered(None, size(px(720.0), px(480.0)), cx));
+        let bounds = WindowBounds::Windowed(Bounds::centered(None, size(px(720.0), px(480.0)), cx));
         cx.open_window(
             WindowOptions {
                 window_bounds: Some(bounds),
