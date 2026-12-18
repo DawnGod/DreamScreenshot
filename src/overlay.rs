@@ -15,8 +15,8 @@ mod windows {
     use windows_sys::Win32::{
         Foundation::{GetLastError, IsWindow, SetLastError},
         UI::WindowsAndMessaging::{
-            GetWindowLongPtrW, SetWindowLongPtrW, SetWindowPos, GWL_EXSTYLE, HWND_NOTOPMOST,
-            HWND_TOPMOST, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, WS_EX_LAYERED,
+            GetWindowLongPtrW, SetWindowLongPtrW, SetWindowPos, ShowWindow, GWL_EXSTYLE, HWND_NOTOPMOST,
+            HWND_TOPMOST, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SW_HIDE, SW_SHOW, WS_EX_LAYERED,
             WS_EX_TRANSPARENT,
         },
     };
@@ -108,6 +108,14 @@ mod windows {
         Ok(())
     }
 
+    pub(super) fn set_window_visible(window: &Window, visible: bool) -> anyhow::Result<()> {
+        let handle = hwnd(window)?;
+        unsafe {
+            ShowWindow(handle, if visible { SW_SHOW } else { SW_HIDE });
+        }
+        Ok(())
+    }
+
     pub(super) fn set_always_on_top(window: &Window, enabled: bool) -> anyhow::Result<()> {
         let hwnd = hwnd(window)?;
         let insert_after = if enabled { HWND_TOPMOST } else { HWND_NOTOPMOST };
@@ -158,6 +166,16 @@ pub fn toggle_registered_mouse_passthrough() -> Result<()> {
 #[cfg(not(target_os = "windows"))]
 pub fn toggle_registered_mouse_passthrough() -> Result<()> {
     anyhow::bail!("mouse pass-through is currently implemented only for Windows")
+}
+
+#[cfg(target_os = "windows")]
+pub fn set_window_visible(window: &Window, visible: bool) -> Result<()> {
+    windows::set_window_visible(window, visible)
+}
+
+#[cfg(not(target_os = "windows"))]
+pub fn set_window_visible(_window: &Window, _visible: bool) -> Result<()> {
+    Ok(())
 }
 
 #[cfg(target_os = "windows")]
