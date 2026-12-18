@@ -413,6 +413,18 @@ impl Render for CaptureOverlay {
             .on_action(cx.listener(|this, action: &ConfirmCapture, window, cx| {
                 this.confirm(action, window, cx);
             }))
+            .on_action(cx.listener(|this, action: &CopyCapture, window, cx| {
+                this.copy_action(action, window, cx);
+            }))
+            .on_action(cx.listener(|this, action: &SaveCapture, window, cx| {
+                this.save_action(action, window, cx);
+            }))
+            .on_action(cx.listener(|this, action: &PinCapture, window, cx| {
+                this.pin_action(action, window, cx);
+            }))
+            .on_action(cx.listener(|this, action: &SelectAllCapture, window, cx| {
+                this.select_all_action(action, window, cx);
+            }))
             .when_some(preview, |root, path| {
                 root.child(
                     div()
