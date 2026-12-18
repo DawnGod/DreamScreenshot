@@ -3,6 +3,7 @@ use gpui::{
     Hitbox, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, ObjectFit,
     Point as UiPoint, Render, Window,
 };
+use image::GenericImageView;
 use std::{
     path::PathBuf,
     sync::{
@@ -38,6 +39,7 @@ enum CaptureTool {
     Ellipse,
     Arrow,
     Freehand,
+    ColorPicker,
 }
 
 impl CaptureTool {
@@ -48,6 +50,7 @@ impl CaptureTool {
             Self::Ellipse => "椭圆",
             Self::Arrow => "箭头",
             Self::Freehand => "画笔",
+            Self::ColorPicker => "取色",
         }
     }
 }
@@ -183,7 +186,7 @@ impl CaptureOverlay {
         let start = self.annotation_start?;
         let end = self.annotation_current?;
         let kind = match self.capture_tool {
-            CaptureTool::Region => None,
+            CaptureTool::Region | CaptureTool::ColorPicker => None,
             CaptureTool::Rectangle => {
                 let left = start.x.min(end.x);
                 let top = start.y.min(end.y);
@@ -245,6 +248,7 @@ impl CaptureOverlay {
             CaptureTool::Ellipse => "椭圆标注：在截图上拖动绘制，复制和保存会合成标注。".to_owned(),
             CaptureTool::Arrow => "箭头标注：从起点拖到终点。".to_owned(),
             CaptureTool::Freehand => "画笔标注：按住鼠标左键自由绘制。".to_owned(),
+            CaptureTool::ColorPicker => "取色工具：点击截图像素复制十六进制颜色，并设为当前标注颜色。".to_owned(),
         });
         cx.notify();
     }
@@ -466,6 +470,29 @@ impl CaptureOverlay {
             self.document.height(),
             false,
         ) {
+            if self.capture_tool == CaptureTool::ColorPicker {
+                let image = self.document.image();
+                let x = point.x.round().clamp(0.0, f64::from(self.document.width() - 1)) as u32;
+                let y = point.y.round().clamp(0.0, f64::from(self.document.height() - 1)) as u32;
+                let pixel = image.get_pixel(x, y).0;
+                let color = format!("{:02x}{:02x}{:02x}", pixel[0], pixel[1], pixel[2]);
+                let color_text = format!("#{color}");
+
+                self.annotation_color = color.clone();
+                self.status = match clipboard::write_text(&color_text) {
+                    Ok(()) => format!(
+                        "已取色 {color_text} · RGB({}, {}, {}) · 已复制并设为标注颜色",
+                        pixel[0], pixel[1], pixel[2]
+                    ),
+                    Err(error) => format!(
+                        "已取色 {color_text} · RGB({}, {}, {})，但复制失败：{error:#}",
+                        pixel[0], pixel[1], pixel[2]
+                    ),
+                };
+                cx.notify();
+                return;
+            }
+
             if self.capture_tool != CaptureTool::Region {
                 self.annotation_start = Some(point);
                 self.annotation_current = Some(point);
@@ -919,6 +946,13 @@ impl Render for CaptureOverlay {
                                         CaptureTool::Freehand.label(),
                                         if self.capture_tool == CaptureTool::Freehand { 0x354b70 } else { 0x292e38 },
                                         |this, _window, cx| this.set_capture_tool(CaptureTool::Freehand, cx),
+                                        cx,
+                                    ))
+                                    .child(Self::toolbar_button(
+                                        "capture-tool-color-picker",
+                                        CaptureTool::ColorPicker.label(),
+                                        if self.capture_tool == CaptureTool::ColorPicker { 0x354b70 } else { 0x292e38 },
+                                        |this, _window, cx| this.set_capture_tool(CaptureTool::ColorPicker, cx),
                                         cx,
                                     ))
                                     .children([
