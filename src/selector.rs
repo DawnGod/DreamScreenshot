@@ -87,9 +87,9 @@ mod windows {
         System::LibraryLoader::GetModuleHandleW,
         UI::{
             HiDpi::SetThreadDpiAwarenessContext,
-            Input::KeyboardAndMouse::{VK_ESCAPE, VK_RETURN},
+            Input::KeyboardAndMouse::{ReleaseCapture, SetCapture, VK_ESCAPE, VK_RETURN},
             WindowsAndMessaging::{
-                GetCursorPos, ReleaseCapture, SetCapture, CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW,
+                GetCursorPos, CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW,
                 GetMessageW, GetWindowLongPtrW, InvalidateRect, LoadCursorW, PostQuitMessage,
                 RegisterClassW, SetCursor, SetFocus, SetForegroundWindow, SetWindowLongPtrW,
                 SetWindowPos, ShowWindow, TranslateMessage, UnregisterClassW, CREATESTRUCTW,
