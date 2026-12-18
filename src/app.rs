@@ -18,7 +18,6 @@ const PREVIEW_BOTTOM: f32 = 18.0;
 actions!(dream_screenshot, [CopyImage]);
 
 pub struct DreamScreenshotApp {
-    selected_tab: usize,
     document: Option<ImageDocument>,
     preview_path: Option<PathBuf>,
     status: String,
@@ -50,7 +49,6 @@ impl DreamScreenshotApp {
         .detach();
 
         Self {
-            selected_tab: 0,
             document: None,
             preview_path: None,
             status: "按 F1 截取整个虚拟桌面，拖动图片可裁剪；F3 贴图，F4 切换鼠标穿透。".into(),
