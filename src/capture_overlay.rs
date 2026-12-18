@@ -1,5 +1,5 @@
 use gpui::{
-    div, img, prelude::*, px, rgb, rgba, Bounds, Context, DispatchPhase,
+    canvas, div, img, prelude::*, px, rgb, rgba, Bounds, Context, DispatchPhase,
     Hitbox, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, ObjectFit,
     Point as UiPoint, Render, Window,
 };
@@ -12,6 +12,7 @@ use std::{
 };
 
 use crate::{
+    annotation::{Annotation, AnnotationKind, Point as AnnotationPoint},
     capture::WindowRegion,
     image_document::ImageDocument,
     selection::{ImageViewport, Point, Rect, SelectionRect},
@@ -26,7 +27,28 @@ gpui::actions!(capture_overlay_actions, [
     SaveCapture,
     PinCapture,
     SelectAllCapture,
+    UndoCapture,
 ]);
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+enum CaptureTool {
+    #[default]
+    Region,
+    Rectangle,
+    Arrow,
+    Freehand,
+}
+
+impl CaptureTool {
+    fn label(self) -> &'static str {
+        match self {
+            Self::Region => "区域",
+            Self::Rectangle => "矩形",
+            Self::Arrow => "箭头",
+            Self::Freehand => "画笔",
+        }
+    }
+}
 
 pub struct CaptureOverlay {
     document: ImageDocument,
@@ -38,6 +60,14 @@ pub struct CaptureOverlay {
     window_regions: Vec<WindowRegion>,
     hovered_window: Option<usize>,
     window_candidate: Option<usize>,
+    capture_tool: CaptureTool,
+    annotations: Vec<Annotation>,
+    annotation_history: Vec<Vec<Annotation>>,
+    annotation_start: Option<Point>,
+    annotation_current: Option<Point>,
+    annotation_freehand_points: Vec<AnnotationPoint>,
+    annotation_color: String,
+    annotation_stroke_width: f32,
     capture_active: Arc<AtomicBool>,
 }
 
@@ -57,6 +87,14 @@ impl CaptureOverlay {
             window_regions,
             hovered_window: None,
             window_candidate: None,
+            capture_tool: CaptureTool::Region,
+            annotations: Vec::new(),
+            annotation_history: Vec::new(),
+            annotation_start: None,
+            annotation_current: None,
+            annotation_freehand_points: Vec::new(),
+            annotation_color: "ff595e".to_owned(),
+            annotation_stroke_width: 2.0,
             capture_active,
         }
     }
@@ -81,7 +119,7 @@ impl CaptureOverlay {
                 x: 0.0,
                 y: 0.0,
                 width: f64::from(bounds.size.width),
-                height: (f64::from(bounds.size.height) - 84.0).max(1.0),
+                height: (f64::from(bounds.size.height) - 112.0).max(1.0),
             },
             self.document.width(),
             self.document.height(),
@@ -101,10 +139,99 @@ impl CaptureOverlay {
     }
 
     fn selected_document(&self) -> anyhow::Result<ImageDocument> {
-        match self.selection {
-            Some(selection) => self.document.crop(selection),
-            None => anyhow::bail!("请先拖动鼠标选择截图区域"),
+        let Some(selection) = self.selection else {
+            anyhow::bail!("请先选择截图区域或窗口");
+        };
+
+        if self.annotations.is_empty() {
+            return self.document.crop(selection);
         }
+
+        let mut image = self.document.image().to_rgba8();
+        crate::annotation_render::draw_annotations(&mut image, &self.annotations);
+        let annotated = ImageDocument::from_capture(
+            image::DynamicImage::ImageRgba8(image),
+            "Annotated screenshot",
+        )?;
+        annotated.crop(selection)
+    }
+
+    fn push_annotation(&mut self, annotation: Annotation) {
+        if self.annotations.len() >= 500 {
+            self.status = Some("单张截图最多添加 500 个标注。".to_owned());
+            return;
+        }
+        if self.annotation_history.len() == 50 {
+            self.annotation_history.remove(0);
+        }
+        self.annotation_history.push(self.annotations.clone());
+        self.annotations.push(annotation);
+        self.status = Some(format!("已添加标注 · 共 {} 个", self.annotations.len()));
+    }
+
+    fn undo_annotations(&mut self, cx: &mut Context<Self>) {
+        if let Some(previous) = self.annotation_history.pop() {
+            self.annotations = previous;
+            self.status = Some(format!("已撤销标注 · 剩余 {} 个", self.annotations.len()));
+            cx.notify();
+        }
+    }
+
+    fn pending_annotation(&self) -> Option<Annotation> {
+        let start = self.annotation_start?;
+        let end = self.annotation_current?;
+        let kind = match self.capture_tool {
+            CaptureTool::Region => None,
+            CaptureTool::Rectangle => {
+                let left = start.x.min(end.x);
+                let top = start.y.min(end.y);
+                Some(AnnotationKind::Rectangle {
+                    x: left as f32,
+                    y: top as f32,
+                    width: (start.x - end.x).abs() as f32,
+                    height: (start.y - end.y).abs() as f32,
+                })
+            }
+            CaptureTool::Arrow => Some(AnnotationKind::Arrow {
+                from_x: start.x as f32,
+                from_y: start.y as f32,
+                to_x: end.x as f32,
+                to_y: end.y as f32,
+            }),
+            CaptureTool::Freehand => {
+                let mut points = self.annotation_freehand_points.clone();
+                if points.last().is_none_or(|last| {
+                    (f64::from(last.x) - end.x).hypot(f64::from(last.y) - end.y) > 0.5
+                }) {
+                    points.push(AnnotationPoint {
+                        x: end.x as f32,
+                        y: end.y as f32,
+                    });
+                }
+                (points.len() >= 2).then_some(AnnotationKind::Freehand { points })
+            }
+        }?;
+
+        Some(Annotation::new(
+            kind,
+            self.annotation_color.clone(),
+            self.annotation_stroke_width,
+        ))
+    }
+
+    fn set_capture_tool(&mut self, tool: CaptureTool, cx: &mut Context<Self>) {
+        self.capture_tool = tool;
+        self.annotation_start = None;
+        self.annotation_current = None;
+        self.annotation_freehand_points.clear();
+        self.window_candidate = None;
+        self.status = Some(match tool {
+            CaptureTool::Region => "区域选择：拖动框选，单击窗口可自动吸附。".to_owned(),
+            CaptureTool::Rectangle => "矩形标注：在截图上拖动绘制，复制和保存会合成标注。".to_owned(),
+            CaptureTool::Arrow => "箭头标注：从起点拖到终点。".to_owned(),
+            CaptureTool::Freehand => "画笔标注：按住鼠标左键自由绘制。".to_owned(),
+        });
+        cx.notify();
     }
 
     fn close_overlay(&mut self, window: &mut Window, _cx: &mut Context<Self>) {
@@ -153,6 +280,9 @@ impl CaptureOverlay {
         self.drag_current = None;
         self.window_candidate = None;
         self.hovered_window = None;
+        self.annotation_start = None;
+        self.annotation_current = None;
+        self.annotation_freehand_points.clear();
         self.status = Some("已选择整个屏幕。Enter 复制，Ctrl+S 保存，Ctrl+T 贴图。".into());
         cx.notify();
     }
@@ -178,7 +308,7 @@ impl CaptureOverlay {
                 x: 0.0,
                 y: 0.0,
                 width: f64::from(bounds.size.width),
-                height: (f64::from(bounds.size.height) - 84.0).max(1.0),
+                height: (f64::from(bounds.size.height) - 112.0).max(1.0),
             },
             self.document.width(),
             self.document.height(),
@@ -300,6 +430,7 @@ impl CaptureOverlay {
         phase: DispatchPhase,
         hitbox: &Hitbox,
         window: &Window,
+        cx: &mut Context<Self>,
     ) {
         if phase != DispatchPhase::Bubble || event.button != MouseButton::Left {
             return;
@@ -319,6 +450,21 @@ impl CaptureOverlay {
             self.document.height(),
             false,
         ) {
+            if self.capture_tool != CaptureTool::Region {
+                self.annotation_start = Some(point);
+                self.annotation_current = Some(point);
+                self.annotation_freehand_points.clear();
+                if self.capture_tool == CaptureTool::Freehand {
+                    self.annotation_freehand_points.push(AnnotationPoint {
+                        x: point.x as f32,
+                        y: point.y as f32,
+                    });
+                }
+                self.status = None;
+                cx.notify();
+                return;
+            }
+
             let hovered_window = self.window_at(point);
             self.cursor = Some(point);
             self.hovered_window = hovered_window;
@@ -353,7 +499,20 @@ impl CaptureOverlay {
         };
 
         self.cursor = Some(point);
-        if self.drag_start.is_some() {
+        if self.annotation_start.is_some() {
+            self.annotation_current = Some(point);
+            if self.capture_tool == CaptureTool::Freehand {
+                let should_add = self.annotation_freehand_points.last().is_none_or(|last| {
+                    (f64::from(last.x) - point.x).hypot(f64::from(last.y) - point.y) >= 1.5
+                });
+                if should_add {
+                    self.annotation_freehand_points.push(AnnotationPoint {
+                        x: point.x as f32,
+                        y: point.y as f32,
+                    });
+                }
+            }
+        } else if self.drag_start.is_some() {
             self.drag_current = Some(point);
         } else {
             let hovered = self.window_at(point);
@@ -376,9 +535,6 @@ impl CaptureOverlay {
             return;
         }
 
-        let Some(start) = self.drag_start.take() else {
-            return;
-        };
         let end = Self::pointer_to_image(
             event.position,
             hitbox.bounds,
@@ -386,8 +542,25 @@ impl CaptureOverlay {
             self.document.height(),
             true,
         )
+        .or(self.annotation_current)
         .or(self.drag_current);
 
+        if let Some(start) = self.annotation_start.take() {
+            if let Some(end) = end {
+                self.annotation_current = Some(end);
+                if let Some(annotation) = self.pending_annotation() {
+                    self.push_annotation(annotation);
+                }
+            }
+            self.annotation_current = None;
+            self.annotation_freehand_points.clear();
+            cx.notify();
+            return;
+        }
+
+        let Some(start) = self.drag_start.take() else {
+            return;
+        };
         self.drag_current = None;
         self.cursor = end;
         let is_click = end.is_some_and(|end| {
@@ -445,7 +618,7 @@ impl CaptureOverlay {
                 x: 0.0,
                 y: 0.0,
                 width: f64::from(bounds.size.width),
-                height: (f64::from(bounds.size.height) - 84.0).max(1.0),
+                height: (f64::from(bounds.size.height) - 112.0).max(1.0),
             },
             self.document.width(),
             self.document.height(),
@@ -529,6 +702,9 @@ impl Render for CaptureOverlay {
             .on_action(cx.listener(|this, action: &SelectAllCapture, window, cx| {
                 this.select_all_action(action, window, cx);
             }))
+            .on_action(cx.listener(|this, _action: &UndoCapture, _window, cx| {
+                this.undo_annotations(cx);
+            }))
             .when_some(preview, |root, path| {
                 root.child(
                     div()
@@ -536,7 +712,7 @@ impl Render for CaptureOverlay {
                         .left(px(0.0))
                         .top(px(0.0))
                         .right(px(0.0))
-                        .bottom(px(84.0))
+                        .bottom(px(112.0))
                         .child(
                             img(path)
                                 .size_full()
@@ -545,15 +721,55 @@ impl Render for CaptureOverlay {
                 )
             })
             .child({
+                let annotations = {
+                    let mut annotations = self.annotations.clone();
+                    if let Some(pending) = self.pending_annotation() {
+                        annotations.push(pending);
+                    }
+                    annotations
+                };
+                let image_width = self.document.width();
+                let image_height = self.document.height();
+                canvas(
+                    move |bounds, _window, _cx| {
+                        ImageViewport::contain(
+                            Rect {
+                                x: 0.0,
+                                y: 0.0,
+                                width: f64::from(bounds.size.width),
+                                height: f64::from(bounds.size.height),
+                            },
+                            image_width,
+                            image_height,
+                        )
+                    },
+                    move |bounds, viewport, window, cx| {
+                        crate::app::paint_annotations(
+                            bounds,
+                            viewport,
+                            &annotations,
+                            None,
+                            window,
+                            cx,
+                        );
+                    },
+                )
+                .absolute()
+                .left(px(0.0))
+                .top(px(0.0))
+                .right(px(0.0))
+                .bottom(px(112.0))
+            })
+            .child({
                 let mut shade = div()
                     .absolute()
                     .left(px(0.0))
                     .top(px(0.0))
                     .right(px(0.0))
-                    .bottom(px(84.0));
+                    .bottom(px(112.0));
                 if let Some((x, y, width, height)) = visual_selection_ui {
                     let screen_width = f32::from(bounds.size.width);
-                    let content_height = (f32::from(bounds.size.height) - 84.0).max(1.0);
+                    let content_height = (f32::from(bounds.size.height) - 112.0).max(1.0);
                     let shade_color = rgba(0x00000058);
 
                     if y > 0.0 {
@@ -611,7 +827,7 @@ impl Render for CaptureOverlay {
                     .left(px(0.0))
                     .right(px(0.0))
                     .bottom(px(0.0))
-                    .h(px(84.0))
+                    .h(px(112.0))
                     .px(px(24.0))
                     .flex()
                     .items_center()
@@ -643,10 +859,96 @@ impl Render for CaptureOverlay {
                                             .clone()
                                             .or_else(|| selection_details.clone())
                                             .unwrap_or_else(|| {
-                                                "Enter / Ctrl+C 复制 · Ctrl+S 保存 · Ctrl+T 贴图 · Ctrl+A 全屏 · Esc 取消"
+                                                "点击窗口吸附 · 拖动框选 · Ctrl+A 全屏 · Ctrl+C 复制 · Ctrl+S 保存 · Ctrl+T 贴图"
                                                     .to_owned()
                                             }),
                                     ),
+                            )
+                            .child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .gap(px(5.0))
+                                    .child(Self::toolbar_button(
+                                        "capture-tool-region",
+                                        CaptureTool::Region.label(),
+                                        if self.capture_tool == CaptureTool::Region { 0x354b70 } else { 0x292e38 },
+                                        |this, _window, cx| this.set_capture_tool(CaptureTool::Region, cx),
+                                        cx,
+                                    ))
+                                    .child(Self::toolbar_button(
+                                        "capture-tool-rectangle",
+                                        CaptureTool::Rectangle.label(),
+                                        if self.capture_tool == CaptureTool::Rectangle { 0x354b70 } else { 0x292e38 },
+                                        |this, _window, cx| this.set_capture_tool(CaptureTool::Rectangle, cx),
+                                        cx,
+                                    ))
+                                    .child(Self::toolbar_button(
+                                        "capture-tool-arrow",
+                                        CaptureTool::Arrow.label(),
+                                        if self.capture_tool == CaptureTool::Arrow { 0x354b70 } else { 0x292e38 },
+                                        |this, _window, cx| this.set_capture_tool(CaptureTool::Arrow, cx),
+                                        cx,
+                                    ))
+                                    .child(Self::toolbar_button(
+                                        "capture-tool-freehand",
+                                        CaptureTool::Freehand.label(),
+                                        if self.capture_tool == CaptureTool::Freehand { 0x354b70 } else { 0x292e38 },
+                                        |this, _window, cx| this.set_capture_tool(CaptureTool::Freehand, cx),
+                                        cx,
+                                    ))
+                                    .children([
+                                        ("ff595e", 0xff595e_u32),
+                                        ("ffca3a", 0xffca3a_u32),
+                                        ("1982c4", 0x1982c4_u32),
+                                        ("ffffff", 0xffffff_u32),
+                                    ].iter().enumerate().map(|(index, (code, color))| {
+                                        let code = *code;
+                                        div()
+                                            .id(("capture-annotation-color", index as u32))
+                                            .size(px(20.0))
+                                            .rounded(px(10.0))
+                                            .bg(rgb(*color))
+                                            .border_2()
+                                            .border_color(if self.annotation_color == code {
+                                                rgb(0x55d6be)
+                                            } else {
+                                                rgb(0x596273)
+                                            })
+                                            .cursor_pointer()
+                                            .on_click(cx.listener(move |this, _, _, cx| {
+                                                this.annotation_color = code.to_owned();
+                                                cx.notify();
+                                            }))
+                                    }))
+                                    .children([2.0_f32, 4.0, 8.0].iter().enumerate().map(|(index, width)| {
+                                        let width = *width;
+                                        div()
+                                            .id(("capture-annotation-width", index as u32))
+                                            .px(px(8.0))
+                                            .py(px(4.0))
+                                            .rounded(px(5.0))
+                                            .bg(if (self.annotation_stroke_width - width).abs() < f32::EPSILON {
+                                                rgb(0x354b70)
+                                            } else {
+                                                rgb(0x292e38)
+                                            })
+                                            .cursor_pointer()
+                                            .child(format!("{width:.0}"))
+                                            .on_click(cx.listener(move |this, _, _, cx| {
+                                                this.annotation_stroke_width = width;
+                                                cx.notify();
+                                            }))
+                                    }))
+                                    .when(!self.annotation_history.is_empty(), |row| {
+                                        row.child(Self::toolbar_button(
+                                            "capture-annotation-undo",
+                                            "撤销",
+                                            0x3c424d,
+                                            |this, _window, cx| this.undo_annotations(cx),
+                                            cx,
+                                        ))
+                                    }),
                             ),
                     )
                     .child(
@@ -658,6 +960,7 @@ impl Render for CaptureOverlay {
                                 "全屏 Ctrl+A",
                                 0x3c424d,
                                 |this, _window, cx| {
+                                    this.set_capture_tool(CaptureTool::Region, cx);
                                     this.selection = SelectionRect::from_points(
                                         Point { x: 0.0, y: 0.0 },
                                         Point {
@@ -669,6 +972,10 @@ impl Render for CaptureOverlay {
                                     );
                                     this.drag_start = None;
                                     this.drag_current = None;
+                                    this.annotation_start = None;
+                                    this.annotation_current = None;
+                                    this.annotation_freehand_points.clear();
+                                    this.window_candidate = None;
                                     this.status = Some("已选择整个屏幕。".into());
                                     cx.notify();
                                 },
@@ -745,7 +1052,7 @@ impl Render for CaptureOverlay {
                         .absolute()
                         .left(px(x))
                         .top(px(0.0))
-                        .bottom(px(84.0))
+                        .bottom(px(112.0))
                         .w(px(1.0))
                         .bg(rgba(0xffffffb0)),
                 )
@@ -756,12 +1063,12 @@ impl Render for CaptureOverlay {
                     .left(px(0.0))
                     .top(px(0.0))
                     .right(px(0.0))
-                    .bottom(px(84.0))
+                    .bottom(px(112.0))
                     .on_mouse_down_all({
                         let view = cx.weak_entity();
                         move |event, phase, hitbox, window, app| {
-                            let _ = view.update_in(app, |this, _, _cx| {
-                                this.begin_drag(event, phase, hitbox, window);
+                            let _ = view.update_in(app, |this, _, cx| {
+                                this.begin_drag(event, phase, hitbox, window, cx);
                             });
                         }
                     })
