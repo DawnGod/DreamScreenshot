@@ -74,4 +74,4 @@ Pushes to phase-1/capture-image-selection create a Windows x64 preview build. Th
 
 ## Privacy
 
-Clipboard history is stored locally in the user's application data directory (on Windows, %APPDATA%\\DreamScreenshot\\clipboard-history.sqlite3). No network synchronization is implemented. The watcher currently records ordinary text and bitmap clipboard contents automatically while the app is running; it does not yet identify or suppress passwords, API keys, or other sensitive text. Do not copy secrets while clipboard history is enabled.
+Clipboard history is stored locally in the user's application data directory (on Windows, %LOCALAPPDATA%\\DreamScreenshot\\clipboard-history.sqlite3). No network synchronization is implemented. The watcher currently records ordinary text and bitmap clipboard contents automatically while the app is running; it does not yet identify or suppress passwords, API keys, or other sensitive text. Do not copy secrets while clipboard history is enabled.

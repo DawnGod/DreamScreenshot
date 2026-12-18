@@ -25,8 +25,8 @@ pub struct Store {
 /// Returns the per-user application data path used for local clipboard history.
 pub fn default_database_path() -> Result<PathBuf> {
     #[cfg(windows)]
-    let root = std::env::var_os("APPDATA")
-        .or_else(|| std::env::var_os("LOCALAPPDATA"))
+    let root = std::env::var_os("LOCALAPPDATA")
+        .or_else(|| std::env::var_os("APPDATA"))
         .map(PathBuf::from)
         .context("APPDATA and LOCALAPPDATA are not set")?;
 

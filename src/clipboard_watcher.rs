@@ -1,3 +1,20 @@
+#[cfg(windows)]
+#[link(name = "user32")]
+unsafe extern "system" {
+    fn GetClipboardSequenceNumber() -> u32;
+}
+
+#[cfg(windows)]
+fn clipboard_sequence_number() -> Option<u32> {
+    let sequence = unsafe { GetClipboardSequenceNumber() };
+    (sequence != 0).then_some(sequence)
+}
+
+#[cfg(not(windows))]
+fn clipboard_sequence_number() -> Option<u32> {
+    None
+}
+
 use async_channel::{Receiver, unbounded};
 use std::{
     sync::{
@@ -58,8 +75,20 @@ impl ClipboardWatcher {
                 };
 
                 let mut last_error: Option<String> = None;
+                let mut last_sequence: Option<u32> = None;
                 while !worker_stop.load(Ordering::Acquire) {
-                    match clipboard.read() {
+                    let sequence = clipboard_sequence_number();
+                    let should_read = match (sequence, last_sequence) {
+                        (Some(current), Some(previous)) => current != previous,
+                        (Some(_), None) | (None, _) => true,
+                    };
+
+                    if let Some(current) = sequence {
+                        last_sequence = Some(current);
+                    }
+
+                    if should_read {
+                        match clipboard.read() {
                         Ok(Some(payload)) => {
                             let inserted = match payload {
                                 ClipboardPayload::Text { text } => store.insert_text(&text),
@@ -91,6 +120,7 @@ impl ClipboardWatcher {
                                 let _ = sender.try_send(ClipboardWatchEvent::Error(message.clone()));
                                 last_error = Some(message);
                             }
+                        }
                         }
                     }
 
