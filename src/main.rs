@@ -4,6 +4,7 @@ mod app;
 mod capture;
 mod capture_overlay;
 mod clipboard;
+mod clipboard_watcher;
 mod image_document;
 mod global_hotkey;
 mod ocr;

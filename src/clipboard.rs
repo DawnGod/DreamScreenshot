@@ -30,12 +30,9 @@ impl ClipboardReader {
         })
     }
 
+    /// Reads image data before text because many clipboard providers publish
+    /// both flavors for the same copied object.
     pub fn read(&mut self) -> Result<Option<ClipboardPayload>> {
-        if let Ok(text) = self.clipboard.get_text() {
-            if !text.is_empty() {
-                return Ok(Some(ClipboardPayload::Text { text }));
-            }
-        }
         if let Ok(image) = self.clipboard.get_image() {
             let image = decode_clipboard_image(image)?;
             let width = image.width();
@@ -50,10 +47,20 @@ impl ClipboardReader {
                 height,
             }));
         }
+
+        if let Ok(text) = self.clipboard.get_text() {
+            if !text.trim().is_empty() {
+                anyhow::ensure!(
+                    text.len() <= 4 * 1024 * 1024,
+                    "clipboard text is larger than the 4 MiB history limit"
+                );
+                return Ok(Some(ClipboardPayload::Text { text }));
+            }
+        }
+
         Ok(None)
     }
 }
-
 
 /// Reads an image from the current system clipboard.
 /// Text-only clipboard contents are reported as `Ok(None)`.
