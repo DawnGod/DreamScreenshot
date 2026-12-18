@@ -193,11 +193,11 @@ impl DreamScreenshotApp {
         document.add_annotation(Annotation::new(
             AnnotationKind::Freehand {
                 points: vec![
-                    AnnotationAnnotationPoint { x: width * 0.12, y: height * 0.72 },
-                    Point { x: width * 0.20, y: height * 0.62 },
-                    Point { x: width * 0.28, y: height * 0.69 },
-                    Point { x: width * 0.36, y: height * 0.54 },
-                    Point { x: width * 0.44, y: height * 0.60 },
+                    AnnotationPoint { x: width * 0.12, y: height * 0.72 },
+                    AnnotationPoint { x: width * 0.20, y: height * 0.62 },
+                    AnnotationPoint { x: width * 0.28, y: height * 0.69 },
+                    AnnotationPoint { x: width * 0.36, y: height * 0.54 },
+                    AnnotationPoint { x: width * 0.44, y: height * 0.60 },
                 ],
             },
             "#00d084",
@@ -367,7 +367,7 @@ impl DreamScreenshotApp {
         cx.notify();
     }
 
-    fn update_crop(&mut self, position: Point<Pixels>, window: &Window, cx: &mut Context<Self>) {
+    fn update_crop(&mut self, position: gpui::Point<Pixels>, window: &Window, cx: &mut Context<Self>) {
         if self.crop_mode && self.selection_start.is_some() {
             self.selection_end = self.pointer_to_image(position, window);
             cx.notify();
@@ -412,7 +412,7 @@ impl DreamScreenshotApp {
         {
             Ok(document) => {
                 self.set_document(document);
-                self.status = format!("已裁剪为 {width} × {height} 像素。当前标注已合成到裁剪结果。".into());
+                self.status = format!("已裁剪为 {width} × {height} 像素。当前标注已合成到裁剪结果。");
             }
             Err(error) => self.status = format!("裁剪失败：{error:#}"),
         }
@@ -421,10 +421,41 @@ impl DreamScreenshotApp {
 }
 
 impl Render for DreamScreenshotApp {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let preview = self.preview_path.clone();
         let has_image = self.document.is_some();
         let crop_mode = self.crop_mode;
+        let selection_overlay: Option<AnyElement> = self
+            .selection_start
+            .zip(self.selection_end)
+            .and_then(|(start, end)| {
+                let document = self.document.as_ref()?;
+                let panel_width = window.bounds().size.width.0 - PAGE_PADDING * 2.0;
+                let panel_height = window.bounds().size.height.0 - PREVIEW_TOP - PREVIEW_BOTTOM;
+                let image_width = document.base_image().width() as f32;
+                let image_height = document.base_image().height() as f32;
+                let scale = (panel_width / image_width).min(panel_height / image_height);
+                if !scale.is_finite() || scale <= 0.0 {
+                    return None;
+                }
+                let offset_x = (panel_width - image_width * scale) / 2.0;
+                let offset_y = (panel_height - image_height * scale) / 2.0;
+                let left = offset_x + start.0.min(end.0) * scale;
+                let top = offset_y + start.1.min(end.1) * scale;
+                let width = (end.0 - start.0).abs() * scale;
+                let height = (end.1 - start.1).abs() * scale;
+                Some(
+                    div()
+                        .absolute()
+                        .left(px(left))
+                        .top(px(top))
+                        .w(px(width.max(1.0)))
+                        .h(px(height.max(1.0)))
+                        .border_2()
+                        .border_color(rgb(0x69a7ff))
+                        .into_any_element(),
+                )
+            });
 
         let image_content: AnyElement = if let Some(path) = preview {
             img(path)
@@ -456,6 +487,7 @@ impl Render for DreamScreenshotApp {
             .bg(rgb(0x11151c))
             .overflow_hidden()
             .child(image_content)
+            .when_some(selection_overlay, |element, overlay| element.child(overlay))
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(|this, event: &MouseDownEvent, window, cx| {
