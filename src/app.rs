@@ -24,6 +24,8 @@ use crate::{
     ocr::{self, OcrResult},
     pin_window,
     capture_overlay::CaptureOverlay,
+    clipboard_watcher::{ClipboardWatchEvent, ClipboardWatcher},
+    storage::{self, HistoryItem, Store},
 };
 
 use std::time::Duration;
@@ -69,6 +71,9 @@ struct AnnotationMoveState {
 #[derive(Default)]
 pub struct DreamScreenshotApp {
     selected_tab: usize,
+    clipboard_items: Vec<HistoryItem>,
+    clipboard_history_status: String,
+    _clipboard_watcher: Option<ClipboardWatcher>,
     monitors: Vec<MonitorInfo>,
     selected_monitor: Option<usize>,
     active_document: Option<ImageDocument>,
@@ -102,7 +107,6 @@ impl DreamScreenshotApp {
         cx: &mut Context<Self>,
     ) -> Self {
         let receiver = crate::global_hotkey::start();
-
         cx.spawn(async move |this, cx| {
             while let Ok(event) = receiver.recv().await {
                 let _ = this.update(cx, |this, cx| {
@@ -125,10 +129,468 @@ impl DreamScreenshotApp {
         })
         .detach();
 
-        Self {
+        let watcher = match ClipboardWatcher::start() {
+            Ok(watcher) => Some(watcher),
+            Err(error) => {
+                eprintln!("Clipboard history watcher could not start: {error:#}");
+                None
+            }
+        };
+
+        let mut app = Self {
             annotation_text_entry: Some(entry),
+            _clipboard_watcher: watcher,
+            clipboard_history_status: "剪贴板历史保存在本机用户数据目录。".to_owned(),
             ..Self::default()
+        };
+
+        if let Some(watcher) = app._clipboard_watcher.as_ref() {
+            let receiver = watcher.receiver();
+            cx.spawn(async move |this, cx| {
+                while let Ok(event) = receiver.recv().await {
+                    let _ = this.update(cx, |this, cx| {
+                        match event {
+                            ClipboardWatchEvent::HistoryChanged => {
+                                this.refresh_clipboard_history(cx);
+                            }
+                            ClipboardWatchEvent::Error(message) => {
+                                this.clipboard_history_status = message;
+                                cx.notify();
+                            }
+                        }
+                    });
+                }
+            })
+            .detach();
+        } else {
+            app.clipboard_history_status =
+                "剪贴板监听未启动。请检查系统剪贴板权限和用户数据目录权限。".to_owned();
         }
+
+        app.refresh_clipboard_history(cx);
+        app
+    }
+
+    fn refresh_clipboard_history(&mut self, cx: &mut Context<Self>) {
+        let database_path = match storage::default_database_path() {
+            Ok(path) => path,
+            Err(error) => {
+                self.clipboard_history_status = format!("无法定位本地历史数据库：{error:#}");
+                cx.notify();
+                return;
+            }
+        };
+
+        cx.spawn(async move |this, cx| {
+            let result = cx
+                .background_spawn(async move {
+                    let store = Store::open(&database_path)?;
+                    store.list_recent(150)
+                })
+                .await;
+
+            let _ = this.update(cx, |this, cx| {
+                match result {
+                    Ok(items) => {
+                        this.clipboard_items = items;
+                        this.clipboard_history_status =
+                            format!("最近 {} 条 · 自动去重 · 仅保存在本机", this.clipboard_items.len());
+                    }
+                    Err(error) => {
+                        this.clipboard_history_status = format!("读取剪贴板历史失败：{error:#}");
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    fn copy_history_item(&mut self, id: String, cx: &mut Context<Self>) {
+        let database_path = match storage::default_database_path() {
+            Ok(path) => path,
+            Err(error) => {
+                self.status = format!("无法定位剪贴板历史：{error:#}");
+                cx.notify();
+                return;
+            }
+        };
+
+        cx.spawn(async move |this, cx| {
+            let result = cx
+                .background_spawn(async move {
+                    let store = Store::open(&database_path)?;
+                    store.get(&id)
+                })
+                .await;
+
+            let _ = this.update(cx, |this, cx| {
+                this.status = match result {
+                    Ok(Some(item)) => match item.kind.as_str() {
+                        "text" => crate::clipboard::write_text(
+                            item.text_content.as_deref().unwrap_or_default(),
+                        )
+                        .map(|()| "已复制历史文本。".to_owned())
+                        .unwrap_or_else(|error| format!("复制历史文本失败：{error:#}")),
+                        "image" => match item
+                            .binary_content
+                            .as_deref()
+                            .and_then(|bytes| image::load_from_memory(bytes).ok())
+                        {
+                            Some(image) => crate::clipboard::write_image(&image)
+                                .map(|()| "已复制历史图像。".to_owned())
+                                .unwrap_or_else(|error| format!("复制历史图像失败：{error:#}")),
+                            None => "历史图像数据无效或已损坏。".to_owned(),
+                        },
+                        _ => "暂不支持复制这种剪贴板格式。".to_owned(),
+                    },
+                    Ok(None) => "这条剪贴板历史已不存在。".to_owned(),
+                    Err(error) => format!("读取历史项目失败：{error:#}"),
+                };
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    fn pin_history_item(&mut self, id: String, cx: &mut Context<Self>) {
+        let database_path = match storage::default_database_path() {
+            Ok(path) => path,
+            Err(error) => {
+                self.status = format!("无法定位剪贴板历史：{error:#}");
+                cx.notify();
+                return;
+            }
+        };
+
+        cx.spawn(async move |this, cx| {
+            let result: anyhow::Result<Option<PinnedClipboardContent>> = cx
+                .background_spawn(async move {
+                    let store = Store::open(&database_path)?;
+                    let Some(item) = store.get(&id)? else {
+                        return Ok(None);
+                    };
+                    match item.kind.as_str() {
+                        "text" => Ok(Some(PinnedClipboardContent::Text(
+                            item.text_content.unwrap_or_default(),
+                        ))),
+                        "image" => {
+                            let Some(bytes) = item.binary_content else {
+                                anyhow::bail!("历史图像没有二进制内容");
+                            };
+                            let image = image::load_from_memory(&bytes)?;
+                            Ok(Some(PinnedClipboardContent::Image(
+                                ImageDocument::from_clipboard(image)?,
+                            )))
+                        }
+                        _ => anyhow::bail!("不支持贴出此剪贴板格式"),
+                    }
+                })
+                .await;
+
+            let _ = this.update(cx, |this, cx| {
+                this.status = match result {
+                    Ok(Some(PinnedClipboardContent::Image(document))) => {
+                        pin_window::open(document, cx)
+                            .map(|()| "已从剪贴板历史创建图像贴图。".to_owned())
+                            .unwrap_or_else(|error| format!("贴出历史图像失败：{error:#}"))
+                    }
+                    Ok(Some(PinnedClipboardContent::Text(text))) => {
+                        pin_window::open_text(text, cx)
+                            .map(|()| "已从剪贴板历史创建文本贴图。".to_owned())
+                            .unwrap_or_else(|error| format!("贴出历史文本失败：{error:#}"))
+                    }
+                    Ok(None) => "这条剪贴板历史已不存在。".to_owned(),
+                    Err(error) => format!("读取历史项目失败：{error:#}"),
+                };
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    fn toggle_history_pin(&mut self, id: String, pinned: bool, cx: &mut Context<Self>) {
+        let database_path = match storage::default_database_path() {
+            Ok(path) => path,
+            Err(error) => {
+                self.clipboard_history_status = format!("无法定位剪贴板历史：{error:#}");
+                cx.notify();
+                return;
+            }
+        };
+
+        cx.spawn(async move |this, cx| {
+            let result = cx.background_spawn(async move {
+                let store = Store::open(&database_path)?;
+                store.set_pinned(&id, !pinned)
+            }).await;
+            let _ = this.update(cx, |this, cx| {
+                match result {
+                    Ok(()) => this.refresh_clipboard_history(cx),
+                    Err(error) => {
+                        this.clipboard_history_status = format!("更新置顶状态失败：{error:#}");
+                        cx.notify();
+                    }
+                }
+            });
+        })
+        .detach();
+    }
+
+    fn delete_history_item(&mut self, id: String, cx: &mut Context<Self>) {
+        let database_path = match storage::default_database_path() {
+            Ok(path) => path,
+            Err(error) => {
+                self.clipboard_history_status = format!("无法定位剪贴板历史：{error:#}");
+                cx.notify();
+                return;
+            }
+        };
+
+        cx.spawn(async move |this, cx| {
+            let result = cx.background_spawn(async move {
+                let store = Store::open(&database_path)?;
+                store.delete(&id)
+            }).await;
+            let _ = this.update(cx, |this, cx| {
+                match result {
+                    Ok(_) => this.refresh_clipboard_history(cx),
+                    Err(error) => {
+                        this.clipboard_history_status = format!("删除历史项目失败：{error:#}");
+                        cx.notify();
+                    }
+                }
+            });
+        })
+        .detach();
+    }
+
+    fn clear_unpinned_history(&mut self, _: &ClickEvent, _: &mut Window, cx: &mut Context<Self>) {
+        let database_path = match storage::default_database_path() {
+            Ok(path) => path,
+            Err(error) => {
+                self.clipboard_history_status = format!("无法定位剪贴板历史：{error:#}");
+                cx.notify();
+                return;
+            }
+        };
+
+        cx.spawn(async move |this, cx| {
+            let result = cx.background_spawn(async move {
+                let store = Store::open(&database_path)?;
+                store.clear_unpinned()
+            }).await;
+            let _ = this.update(cx, |this, cx| {
+                match result {
+                    Ok(count) => {
+                        this.clipboard_history_status = format!("已清理 {count} 条未置顶记录。");
+                        this.refresh_clipboard_history(cx);
+                    }
+                    Err(error) => {
+                        this.clipboard_history_status = format!("清理剪贴板历史失败：{error:#}");
+                        cx.notify();
+                    }
+                }
+            });
+        })
+        .detach();
+    }
+
+    fn render_clipboard_history(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let items = self.clipboard_items.clone();
+        div()
+            .w_full()
+            .flex()
+            .flex_col()
+            .gap(px(12.0))
+            .child(
+                div()
+                    .w_full()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .gap(px(3.0))
+                            .child(
+                                div()
+                                    .text_size(px(16.0))
+                                    .font_weight(FontWeight::BOLD)
+                                    .child("本地剪贴板历史"),
+                            )
+                            .child(
+                                div()
+                                    .text_size(px(12.0))
+                                    .text_color(rgb(0x9aa5b5))
+                                    .child(self.clipboard_history_status.clone()),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .gap(px(8.0))
+                            .child(
+                                div()
+                                    .id("refresh-clipboard-history")
+                                    .px(px(11.0))
+                                    .py(px(7.0))
+                                    .rounded(px(7.0))
+                                    .bg(rgb(0x303640))
+                                    .cursor_pointer()
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.refresh_clipboard_history(cx);
+                                    }))
+                                    .child("刷新"),
+                            )
+                            .child(
+                                div()
+                                    .id("clear-unpinned-clipboard-history")
+                                    .px(px(11.0))
+                                    .py(px(7.0))
+                                    .rounded(px(7.0))
+                                    .bg(rgb(0x70404a))
+                                    .cursor_pointer()
+                                    .on_click(cx.listener(Self::clear_unpinned_history))
+                                    .child("清理未置顶"),
+                            ),
+                    ),
+            )
+            .when(items.is_empty(), |panel| {
+                panel.child(
+                    div()
+                        .w_full()
+                        .p(px(24.0))
+                        .rounded(px(10.0))
+                        .bg(rgb(0x202630))
+                        .text_color(rgb(0x9aa5b5))
+                        .child("复制文本或图像后，内容会自动出现在这里。"),
+                )
+            })
+            .children(items.iter().enumerate().map(|(index, item)| {
+                let id_copy = item.id.clone();
+                let id_pin = item.id.clone();
+                let id_toggle = item.id.clone();
+                let id_delete = item.id.clone();
+                let preview = if item.kind == "image" {
+                    "图像内容".to_owned()
+                } else {
+                    let text = item.text_content.as_deref().unwrap_or_default();
+                    let flattened = text.replace('\n', " ↵ ").replace('\r', "");
+                    let snippet = flattened.chars().take(160).collect::<String>();
+                    if snippet.is_empty() { "空文本".to_owned() } else { snippet }
+                };
+                let kind_label = if item.kind == "image" { "图像" } else { "文本" };
+                let timestamp = item
+                    .created_at
+                    .with_timezone(&chrono::Local)
+                    .format("%Y-%m-%d %H:%M:%S")
+                    .to_string();
+                let pinned = item.pinned;
+
+                div()
+                    .id(("clipboard-history-row", index as u32))
+                    .w_full()
+                    .p(px(10.0))
+                    .rounded(px(9.0))
+                    .border_1()
+                    .border_color(if pinned { rgb(0x806b36) } else { rgb(0x343b48) })
+                    .bg(rgb(0x202630))
+                    .flex()
+                    .items_center()
+                    .gap(px(10.0))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w(px(0.0))
+                            .flex()
+                            .flex_col()
+                            .gap(px(4.0))
+                            .child(
+                                div()
+                                    .text_size(px(12.0))
+                                    .text_color(rgb(0x55d6be))
+                                    .child(format!("{kind_label} · {timestamp}{}", if pinned { " · 已置顶" } else { "" })),
+                            )
+                            .child(
+                                div()
+                                    .text_color(rgb(0xe8eaf0))
+                                    .child(preview),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .id(("history-copy", index as u32))
+                            .px(px(8.0))
+                            .py(px(6.0))
+                            .rounded(px(6.0))
+                            .bg(rgb(0x276749))
+                            .cursor_pointer()
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.copy_history_item(id_copy.clone(), cx);
+                            }))
+                            .child("复制"),
+                    )
+                    .child(
+                        div()
+                            .id(("history-pin", index as u32))
+                            .px(px(8.0))
+                            .py(px(6.0))
+                            .rounded(px(6.0))
+                            .bg(rgb(0x354b70))
+                            .cursor_pointer()
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.pin_history_item(id_pin.clone(), cx);
+                            }))
+                            .child("贴出"),
+                    )
+                    .child(
+                        div()
+                            .id(("history-toggle-pin", index as u32))
+                            .px(px(8.0))
+                            .py(px(6.0))
+                            .rounded(px(6.0))
+                            .bg(rgb(0x806b36))
+                            .cursor_pointer()
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.toggle_history_pin(id_toggle.clone(), pinned, cx);
+                            }))
+                            .child(if pinned { "取消置顶" } else { "置顶" }),
+                    )
+                    .child(
+                        div()
+                            .id(("history-delete", index as u32))
+                            .px(px(8.0))
+                            .py(px(6.0))
+                            .rounded(px(6.0))
+                            .bg(rgb(0x70404a))
+                            .cursor_pointer()
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.delete_history_item(id_delete.clone(), cx);
+                            }))
+                            .child("删除"),
+                    )
+            }))
+    }
+
+    fn render_settings(&self) -> impl IntoElement {
+        div()
+            .w_full()
+            .flex()
+            .flex_col()
+            .gap(px(10.0))
+            .child(
+                div()
+                    .text_size(px(16.0))
+                    .font_weight(FontWeight::BOLD)
+                    .child("Windows 使用说明"),
+            )
+            .child("F1：全局截图。F3：将剪贴板中的图像或文本贴到桌面。")
+            .child("贴图窗口：滚轮缩放，Ctrl + 滚轮调整透明度，1/2 旋转，3/4 翻转。")
+            .child("剪贴板历史默认保留最近 100 条未置顶内容；置顶内容不会被自动清理。")
+            .child("历史数据库位于当前 Windows 用户的 %APPDATA%\\DreamScreenshot\\clipboard-history.sqlite3。")
+            .child("OCR 需要单独安装 Tesseract 及对应语言数据。")
     }
 
     fn clear_ocr_result(&mut self) {
@@ -1919,6 +2381,14 @@ impl Render for DreamScreenshotApp {
                                     } else {
                                         rgb(0x22262e)
                                     })
+                                    .cursor_pointer()
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        this.selected_tab = index;
+                                        if index == 1 {
+                                            this.refresh_clipboard_history(cx);
+                                        }
+                                        cx.notify();
+                                    }))
                                     .child(*title)
                             })),
                     ),
@@ -1942,11 +2412,13 @@ impl Render for DreamScreenshotApp {
                         div()
                             .text_color(rgb(0xaeb5c2))
                             .child(match self.selected_tab {
-                                1 => "剪贴板历史将在后续阶段接入。",
-                                2 => "应用设置将在后续阶段接入。",
+                                1 => "本机剪贴板内容自动去重并保存，可复制、贴出、置顶或删除。",
+                                2 => "快捷键、贴图操作与本地数据位置。",
                                 _ => "选择工具用于框选/OCR；矩形、箭头和画笔支持拖动绘制，文字工具可输入后点击放置。所有标注均使用原图像素坐标。",
                             }),
                     )
+                    .when(self.selected_tab == 0, |panel| {
+                        panel
                     .child(
                         div()
                             .flex()
@@ -2528,6 +3000,14 @@ impl Render for DreamScreenshotApp {
                                     .child(self.status.clone()),
                             ),
                     ),
+
+                    })
+                    .when(self.selected_tab == 1, |panel| {
+                        panel.child(self.render_clipboard_history(cx))
+                    })
+                    .when(self.selected_tab == 2, |panel| {
+                        panel.child(self.render_settings())
+                    })
             )
     }
 }
