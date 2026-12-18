@@ -16,7 +16,14 @@ const PAGE_PADDING: f32 = 18.0;
 const PREVIEW_TOP: f32 = 242.0;
 const PREVIEW_BOTTOM: f32 = 18.0;
 
-actions!(dream_screenshot, [CopyImage, DeleteAnnotationCharacter, InsertAnnotationNewline]);
+actions!(
+    dream_screenshot,
+    [
+        CopyImage,
+        DeleteAnnotationCharacter,
+        InsertAnnotationNewline
+    ]
+);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum EditorTool {
@@ -56,11 +63,7 @@ impl DreamScreenshotApp {
                 DeleteAnnotationCharacter,
                 Some("DreamScreenshot"),
             ),
-            KeyBinding::new(
-                "enter",
-                InsertAnnotationNewline,
-                Some("DreamScreenshot"),
-            ),
+            KeyBinding::new("enter", InsertAnnotationNewline, Some("DreamScreenshot")),
         ]);
 
         if let Err(error) = hotkey::start_global_hotkeys(sender) {
@@ -1128,7 +1131,6 @@ impl Render for PinnedImageView {
         )
     }
 }
-
 
 #[cfg(test)]
 mod tests {
