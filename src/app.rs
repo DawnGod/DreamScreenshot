@@ -42,6 +42,7 @@ enum AnnotationTool {
     #[default]
     Select,
     Rectangle,
+    Ellipse,
     Arrow,
     Freehand,
     Text,
@@ -52,6 +53,7 @@ impl AnnotationTool {
         match self {
             Self::Select => "选择",
             Self::Rectangle => "矩形",
+            Self::Ellipse => "椭圆",
             Self::Arrow => "箭头",
             Self::Freehand => "画笔",
             Self::Text => "文字",
@@ -1345,6 +1347,18 @@ impl DreamScreenshotApp {
                         height: height as f32,
                     })
                 }
+                (AnnotationTool::Ellipse, Some(end)) => {
+                    let left = start.x.min(end.x);
+                    let top = start.y.min(end.y);
+                    let width = (start.x - end.x).abs();
+                    let height = (start.y - end.y).abs();
+                    (width >= 1.0 && height >= 1.0).then_some(AnnotationKind::Ellipse {
+                        x: left as f32,
+                        y: top as f32,
+                        width: width as f32,
+                        height: height as f32,
+                    })
+                }
                 (AnnotationTool::Arrow, Some(end)) => {
                     let distance = ((start.x - end.x).powi(2) + (start.y - end.y).powi(2)).sqrt();
                     (distance >= 2.0).then_some(AnnotationKind::Arrow {
@@ -1753,7 +1767,8 @@ fn estimated_text_width(text: &str, font_size: f32) -> f32 {
 
 fn annotation_bounds(annotation: &Annotation) -> (f32, f32, f32, f32) {
     match &annotation.kind {
-        AnnotationKind::Rectangle { x, y, width, height } => {
+        AnnotationKind::Rectangle { x, y, width, height }
+        | AnnotationKind::Ellipse { x, y, width, height } => {
             (*x, *y, *x + *width, *y + *height)
         }
         AnnotationKind::Arrow { from_x, from_y, to_x, to_y } => (
@@ -1801,6 +1816,12 @@ fn constrained_annotation_delta(
 fn translate_annotation(annotation: &Annotation, dx: f32, dy: f32) -> Annotation {
     let kind = match &annotation.kind {
         AnnotationKind::Rectangle { x, y, width, height } => AnnotationKind::Rectangle {
+            x: *x + dx,
+            y: *y + dy,
+            width: *width,
+            height: *height,
+        },
+        AnnotationKind::Ellipse { x, y, width, height } => AnnotationKind::Ellipse {
             x: *x + dx,
             y: *y + dy,
             width: *width,
@@ -1914,6 +1935,39 @@ pub(crate) fn paint_annotations(
                 path.line_to(image_to_ui_point(viewport, bounds, right, bottom));
                 path.line_to(image_to_ui_point(viewport, bounds, left, bottom));
                 path.close();
+                if let Ok(path) = path.build() {
+                    window.paint_path(path, rgb(color));
+                }
+            }
+            AnnotationKind::Ellipse {
+                x,
+                y,
+                width,
+                height,
+            } => {
+                if *width <= 0.0 || *height <= 0.0 {
+                    continue;
+                }
+
+                let center_x = *x + *width * 0.5;
+                let center_y = *y + *height * 0.5;
+                let radius_x = *width * 0.5;
+                let radius_y = *height * 0.5;
+                let segments = 64;
+                let mut path = PathBuilder::stroke(stroke_width);
+
+                for index in 0..=segments {
+                    let angle = std::f32::consts::TAU * index as f32 / segments as f32;
+                    let px_x = center_x + radius_x * angle.cos();
+                    let px_y = center_y + radius_y * angle.sin();
+                    let ui_point = image_to_ui_point(viewport, bounds, px_x, px_y);
+                    if index == 0 {
+                        path.move_to(ui_point);
+                    } else {
+                        path.line_to(ui_point);
+                    }
+                }
+
                 if let Ok(path) = path.build() {
                     window.paint_path(path, rgb(color));
                 }
@@ -2060,6 +2114,25 @@ fn annotation_hit_test(annotation: &Annotation, point: ImagePoint) -> bool {
             let right = f64::from(*x + *width) + tolerance;
             let bottom = f64::from(*y + *height) + tolerance;
             point.x >= left && point.x <= right && point.y >= top && point.y <= bottom
+        }
+        AnnotationKind::Ellipse {
+            x,
+            y,
+            width,
+            height,
+        } => {
+            if *width <= 0.0 || *height <= 0.0 {
+                false
+            } else {
+                let radius_x = f64::from(*width) * 0.5;
+                let radius_y = f64::from(*height) * 0.5;
+                let center_x = f64::from(*x) + radius_x;
+                let center_y = f64::from(*y) + radius_y;
+                let normalized = (((point.x - center_x) / radius_x).powi(2)
+                    + ((point.y - center_y) / radius_y).powi(2))
+                .sqrt();
+                normalized <= 1.0 + tolerance / radius_x.min(radius_y).max(1.0)
+            }
         }
         AnnotationKind::Arrow {
             from_x,
@@ -2300,6 +2373,18 @@ impl Render for DreamScreenshotApp {
                         height: (start.y - end.y).abs() as f32,
                     })
                 }
+                AnnotationTool::Ellipse => {
+                    let left = start.x.min(end.x);
+                    let top = start.y.min(end.y);
+                    let width = (start.x - end.x).abs();
+                    let height = (start.y - end.y).abs();
+                    (width >= 1.0 && height >= 1.0).then_some(AnnotationKind::Ellipse {
+                        x: left as f32,
+                        y: top as f32,
+                        width: width as f32,
+                        height: height as f32,
+                    })
+                }
                 AnnotationTool::Arrow => Some(AnnotationKind::Arrow {
                     from_x: start.x as f32,
                     from_y: start.y as f32,
@@ -2435,6 +2520,7 @@ impl Render for DreamScreenshotApp {
                             .children([
                                 AnnotationTool::Select,
                                 AnnotationTool::Rectangle,
+                                AnnotationTool::Ellipse,
                                 AnnotationTool::Arrow,
                                 AnnotationTool::Freehand,
                                 AnnotationTool::Text,

@@ -19,6 +19,12 @@ pub enum AnnotationKind {
         width: f32,
         height: f32,
     },
+    Ellipse {
+        x: f32,
+        y: f32,
+        width: f32,
+        height: f32,
+    },
     Arrow {
         from_x: f32,
         from_y: f32,

@@ -4,8 +4,8 @@ use crate::annotation::{Annotation, AnnotationKind, Point};
 
 /// Paints the raster-safe annotation kinds onto an RGBA screenshot.
 ///
-/// The F1 capture overlay currently creates rectangle, arrow and freehand
-/// annotations. Text is deliberately left out here because its raster output
+/// The F1 capture overlay currently creates rectangle, ellipse, arrow and
+/// freehand annotations. Text is deliberately left out here because its raster output
 /// must use the same font and shaping pipeline as the live GPUI preview.
 pub fn draw_annotations(image: &mut RgbaImage, annotations: &[Annotation]) {
     for annotation in annotations {
@@ -34,6 +34,44 @@ pub fn draw_annotations(image: &mut RgbaImage, annotations: &[Annotation]) {
                 draw_segment(image, right, top, right, bottom, thickness, color);
                 draw_segment(image, right, bottom, left, bottom, thickness, color);
                 draw_segment(image, left, bottom, left, top, thickness, color);
+            }
+            AnnotationKind::Ellipse {
+                x,
+                y,
+                width,
+                height,
+            } => {
+                if ![x, y, width, height].iter().all(|value| value.is_finite())
+                    || *width <= 0.0
+                    || *height <= 0.0
+                {
+                    continue;
+                }
+
+                let center_x = *x + *width * 0.5;
+                let center_y = *y + *height * 0.5;
+                let radius_x = *width * 0.5;
+                let radius_y = *height * 0.5;
+                let segments = 64;
+                let mut previous = (center_x + radius_x, center_y);
+
+                for index in 1..=segments {
+                    let angle = std::f32::consts::TAU * index as f32 / segments as f32;
+                    let next = (
+                        center_x + radius_x * angle.cos(),
+                        center_y + radius_y * angle.sin(),
+                    );
+                    draw_segment(
+                        image,
+                        previous.0.round() as i32,
+                        previous.1.round() as i32,
+                        next.0.round() as i32,
+                        next.1.round() as i32,
+                        thickness,
+                        color,
+                    );
+                    previous = next;
+                }
             }
             AnnotationKind::Arrow {
                 from_x,
@@ -231,6 +269,26 @@ mod tests {
         assert_eq!(image.get_pixel(4, 3), &Rgba([255, 0, 0, 255]));
         assert_eq!(image.get_pixel(10, 8), &Rgba([0, 0, 0, 0]));
         assert_eq!(image.get_pixel(16, 13), &Rgba([255, 0, 0, 255]));
+    }
+
+    #[test]
+    fn ellipse_outline_is_composited_without_filling_the_center() {
+        let mut image = RgbaImage::new(40, 30);
+        let item = annotation(
+            AnnotationKind::Ellipse {
+                x: 5.0,
+                y: 5.0,
+                width: 25.0,
+                height: 15.0,
+            },
+            "00ff00",
+            1.0,
+        );
+
+        draw_annotations(&mut image, &[item]);
+
+        assert!((10..=15).any(|y| image.get_pixel(5, y)[3] == 255));
+        assert_eq!(image.get_pixel(17, 12)[3], 0);
     }
 
     #[test]

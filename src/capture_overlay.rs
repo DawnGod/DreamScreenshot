@@ -35,6 +35,7 @@ enum CaptureTool {
     #[default]
     Region,
     Rectangle,
+    Ellipse,
     Arrow,
     Freehand,
 }
@@ -44,6 +45,7 @@ impl CaptureTool {
         match self {
             Self::Region => "区域",
             Self::Rectangle => "矩形",
+            Self::Ellipse => "椭圆",
             Self::Arrow => "箭头",
             Self::Freehand => "画笔",
         }
@@ -192,6 +194,18 @@ impl CaptureOverlay {
                     height: (start.y - end.y).abs() as f32,
                 })
             }
+            CaptureTool::Ellipse => {
+                let left = start.x.min(end.x);
+                let top = start.y.min(end.y);
+                let width = (start.x - end.x).abs();
+                let height = (start.y - end.y).abs();
+                (width >= 1.0 && height >= 1.0).then_some(AnnotationKind::Ellipse {
+                    x: left as f32,
+                    y: top as f32,
+                    width: width as f32,
+                    height: height as f32,
+                })
+            }
             CaptureTool::Arrow => Some(AnnotationKind::Arrow {
                 from_x: start.x as f32,
                 from_y: start.y as f32,
@@ -228,6 +242,7 @@ impl CaptureOverlay {
         self.status = Some(match tool {
             CaptureTool::Region => "区域选择：拖动框选，单击窗口可自动吸附。".to_owned(),
             CaptureTool::Rectangle => "矩形标注：在截图上拖动绘制，复制和保存会合成标注。".to_owned(),
+            CaptureTool::Ellipse => "椭圆标注：在截图上拖动绘制，复制和保存会合成标注。".to_owned(),
             CaptureTool::Arrow => "箭头标注：从起点拖到终点。".to_owned(),
             CaptureTool::Freehand => "画笔标注：按住鼠标左键自由绘制。".to_owned(),
         });
@@ -883,6 +898,13 @@ impl Render for CaptureOverlay {
                                         CaptureTool::Rectangle.label(),
                                         if self.capture_tool == CaptureTool::Rectangle { 0x354b70 } else { 0x292e38 },
                                         |this, _window, cx| this.set_capture_tool(CaptureTool::Rectangle, cx),
+                                        cx,
+                                    ))
+                                    .child(Self::toolbar_button(
+                                        "capture-tool-ellipse",
+                                        CaptureTool::Ellipse.label(),
+                                        if self.capture_tool == CaptureTool::Ellipse { 0x354b70 } else { 0x292e38 },
+                                        |this, _window, cx| this.set_capture_tool(CaptureTool::Ellipse, cx),
                                         cx,
                                     ))
                                     .child(Self::toolbar_button(
