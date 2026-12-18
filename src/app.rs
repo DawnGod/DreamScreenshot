@@ -17,6 +17,8 @@ const PAGE_PADDING: f32 = 18.0;
 const PREVIEW_TOP: f32 = 226.0;
 const PREVIEW_BOTTOM: f32 = 18.0;
 
+actions!(dream_screenshot, [CopyImage]);
+
 pub struct DreamScreenshotApp {
     selected_tab: usize,
     document: Option<ImageDocument>,
@@ -25,11 +27,14 @@ pub struct DreamScreenshotApp {
     crop_mode: bool,
     selection_start: Option<(f32, f32)>,
     selection_end: Option<(f32, f32)>,
+    annotation_text: String,
+    text_focus: FocusHandle,
 }
 
 impl DreamScreenshotApp {
     pub fn new(cx: &mut Context<Self>) -> Self {
         let (sender, receiver) = async_channel::unbounded();
+        cx.bind_keys([KeyBinding::new("ctrl-c", CopyImage, Some("DreamScreenshot"))]);
         if let Err(error) = hotkey::start_global_hotkeys(sender) {
             eprintln!("DreamScreenshot: unable to start global hotkeys: {error:#}");
         }
@@ -54,7 +59,13 @@ impl DreamScreenshotApp {
             crop_mode: false,
             selection_start: None,
             selection_end: None,
+            annotation_text: "标注文字".into(),
+            text_focus: cx.focus_handle(),
         }
+    }
+
+    fn copy_action(&mut self, _: &CopyImage, _window: &mut Window, cx: &mut Context<Self>) {
+        self.copy_image(cx);
     }
 
     fn handle_hotkey(
@@ -150,13 +161,19 @@ impl DreamScreenshotApp {
             cx.notify();
             return;
         };
+        if self.annotation_text.trim().is_empty() {
+            self.status = "请先输入标注文字。".into();
+            cx.notify();
+            return;
+        }
         let width = document.base_image().width() as f32;
         let height = document.base_image().height() as f32;
+        let annotation_text = self.annotation_text.trim().to_owned();
         document.add_annotation(Annotation::new(
             AnnotationKind::Text {
                 x: width * 0.12,
                 y: height * 0.55,
-                text: "标注文字".into(),
+                text: annotation_text,
                 font_size: (width.min(height) / 24.0).clamp(18.0, 64.0),
             },
             "#ff3b30",
@@ -462,7 +479,7 @@ impl Render for DreamScreenshotApp {
             .flex_col()
             .size_full()
             .p(px(PAGE_PADDING))
-            .gap(px(12.0))
+            .gap(px(8.0))
             .bg(rgb(0x17191f))
             .text_color(rgb(0xe8eaf0))
             .child(
@@ -507,6 +524,43 @@ impl Render for DreamScreenshotApp {
                     .child(tool_button("文字", has_image, cx.listener(|this, _, _, cx| this.add_text(cx))))
                     .child(tool_button("画笔", has_image, cx.listener(|this, _, _, cx| this.add_freehand(cx))))
                     .child(tool_button("清除标注", has_image, cx.listener(|this, _, _, cx| this.clear_annotations(cx)))),
+            )
+            .child(
+                div()
+                    .id("annotation-text-input")
+                    .key_context("AnnotationText")
+                    .track_focus(&self.text_focus)
+                    .w_full()
+                    .h(px(36.0))
+                    .px(px(10.0))
+                    .flex()
+                    .items_center()
+                    .rounded(px(7.0))
+                    .border_1()
+                    .border_color(rgb(0x3a414d))
+                    .bg(rgb(0x1d2028))
+                    .text_color(rgb(0xe8eaf0))
+                    .child(if self.annotation_text.is_empty() { "输入文字标注…".to_owned() } else { self.annotation_text.clone() })
+                    .on_mouse_down(MouseButton::Left, cx.listener(|this, _, window, cx| {
+                        window.focus(&this.text_focus, cx);
+                    }))
+                    .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
+                        if !this.text_focus.is_focused(window) {
+                            return;
+                        }
+                        match event.keystroke.key.as_str() {
+                            "backspace" => { this.annotation_text.pop(); }
+                            "enter" => { this.annotation_text.push('\\n'); }
+                            _ => {
+                                if !event.keystroke.modifiers.control && !event.keystroke.modifiers.platform {
+                                    if let Some(text) = &event.keystroke.key_char {
+                                        this.annotation_text.push_str(text);
+                                    }
+                                }
+                            }
+                        }
+                        cx.notify();
+                    })),
             )
             .child(
                 div()
