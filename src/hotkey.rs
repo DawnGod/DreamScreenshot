@@ -14,12 +14,12 @@ pub enum GlobalHotkey {
 
 #[cfg(target_os = "windows")]
 pub fn start_global_hotkeys(sender: Sender<GlobalHotkey>) -> Result<()> {
-    use std::{thread, time::Duration};
+    use std::thread;
     use windows_sys::Win32::UI::{
-        Input::KeyboardAndMouse::{VK_F1, VK_F3, VK_F4},
-        WindowsAndMessaging::{
-            GetMessageW, MOD_NOREPEAT, MSG, RegisterHotKey, UnregisterHotKey, WM_HOTKEY,
+        Input::KeyboardAndMouse::{
+            RegisterHotKey, UnregisterHotKey, MOD_NOREPEAT, VK_F1, VK_F3, VK_F4,
         },
+        WindowsAndMessaging::{GetMessageW, MSG, WM_HOTKEY},
     };
 
     thread::Builder::new()
