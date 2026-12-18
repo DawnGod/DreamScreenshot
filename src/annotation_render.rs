@@ -149,10 +149,10 @@ fn draw_segment(
     // malformed annotation cannot cause an unbounded loop.
     let max_x = image.width().saturating_sub(1) as i32;
     let max_y = image.height().saturating_sub(1) as i32;
-    x0 = x0.clamp(-max_x.saturating_sub(1), max_x.saturating_mul(2).saturating_add(1));
-    y0 = y0.clamp(-max_y.saturating_sub(1), max_y.saturating_mul(2).saturating_add(1));
-    let x1 = x1.clamp(-max_x.saturating_sub(1), max_x.saturating_mul(2).saturating_add(1));
-    let y1 = y1.clamp(-max_y.saturating_sub(1), max_y.saturating_mul(2).saturating_add(1));
+    x0 = x0.clamp(-32, max_x.saturating_add(32));
+    y0 = y0.clamp(-32, max_y.saturating_add(32));
+    let x1 = x1.clamp(-32, max_x.saturating_add(32));
+    let y1 = y1.clamp(-32, max_y.saturating_add(32));
 
     let dx = (x1 - x0).abs();
     let sx = if x0 < x1 { 1 } else { -1 };
