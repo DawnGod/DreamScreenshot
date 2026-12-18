@@ -1,4 +1,5 @@
 mod annotation;
+mod annotation_render;
 mod app;
 mod capture;
 mod capture_overlay;
