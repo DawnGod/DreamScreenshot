@@ -130,6 +130,7 @@ fn main() {
                 KeyBinding::new("ctrl-s", capture_overlay::SaveCapture, Some("DreamScreenshotCaptureOverlay")),
                 KeyBinding::new("ctrl-t", capture_overlay::PinCapture, Some("DreamScreenshotCaptureOverlay")),
                 KeyBinding::new("ctrl-a", capture_overlay::SelectAllCapture, Some("DreamScreenshotCaptureOverlay")),
+                KeyBinding::new("escape", pin_window::ClosePinnedImage, Some("DreamScreenshotPinnedImage")),
             ]);
 
             cx.open_window(WindowOptions::default(), |window, cx| {
