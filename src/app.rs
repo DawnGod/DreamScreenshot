@@ -116,7 +116,10 @@ impl DreamScreenshotApp {
         {
             Ok(document) => {
                 self.set_document(document);
-                self.status = "截图完成。选择裁剪、标注工具；导出、复制和贴图都会使用合成后的图片。".into();
+                // F1 enters crop mode directly. The first drag after capture
+                // selects the screenshot region, matching the familiar snip flow.
+                self.active_tool = EditorTool::Crop;
+                self.status = "截图完成。直接在预览图上拖动选择区域；也可以切换到标注工具。".into();
             }
             Err(error) => self.status = format!("截图失败：{error:#}"),
         }
