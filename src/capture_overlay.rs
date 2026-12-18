@@ -18,7 +18,14 @@ use crate::{
     pin_window,
 };
 
-gpui::actions!(capture_overlay_actions, [CancelCapture, ConfirmCapture]);
+gpui::actions!(capture_overlay_actions, [
+    CancelCapture,
+    ConfirmCapture,
+    CopyCapture,
+    SaveCapture,
+    PinCapture,
+    SelectAllCapture,
+]);
 
 pub struct CaptureOverlay {
     document: ImageDocument,
@@ -26,6 +33,7 @@ pub struct CaptureOverlay {
     drag_current: Option<Point>,
     selection: Option<SelectionRect>,
     status: Option<String>,
+    cursor: Option<Point>,
     capture_active: Arc<AtomicBool>,
 }
 
@@ -37,6 +45,7 @@ impl CaptureOverlay {
             drag_current: None,
             selection: None,
             status: None,
+            cursor: None,
             capture_active,
         }
     }
@@ -61,6 +70,71 @@ impl CaptureOverlay {
 
     fn confirm(&mut self, _: &ConfirmCapture, window: &mut Window, cx: &mut Context<Self>) {
         self.copy_selection(window, cx);
+    }
+
+    fn copy_action(&mut self, _: &CopyCapture, window: &mut Window, cx: &mut Context<Self>) {
+        self.copy_selection(window, cx);
+    }
+
+    fn save_action(&mut self, _: &SaveCapture, window: &mut Window, cx: &mut Context<Self>) {
+        self.save_selection(window, cx);
+    }
+
+    fn pin_action(&mut self, _: &PinCapture, window: &mut Window, cx: &mut Context<Self>) {
+        self.pin_selection(window, cx);
+    }
+
+    fn select_all_action(
+        &mut self,
+        _: &SelectAllCapture,
+        _window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.selection = SelectionRect::from_points(
+            Point { x: 0.0, y: 0.0 },
+            Point {
+                x: f64::from(self.document.width()),
+                y: f64::from(self.document.height()),
+            },
+            self.document.width(),
+            self.document.height(),
+        );
+        self.drag_start = None;
+        self.drag_current = None;
+        self.status = Some("已选择整个屏幕。Enter 复制，Ctrl+S 保存，Ctrl+T 贴图。".into());
+        cx.notify();
+    }
+
+    fn current_selection(&self) -> Option<SelectionRect> {
+        self.selection.or_else(|| {
+            let (Some(start), Some(end)) = (self.drag_start, self.drag_current) else {
+                return None;
+            };
+            SelectionRect::from_points(
+                start,
+                end,
+                self.document.width(),
+                self.document.height(),
+            )
+        })
+    }
+
+    fn cursor_ui_position(&self, bounds: Bounds<gpui::Pixels>) -> Option<(f32, f32)> {
+        let point = self.cursor?;
+        let viewport = ImageViewport::contain(
+            Rect {
+                x: 0.0,
+                y: 0.0,
+                width: f64::from(bounds.size.width),
+                height: (f64::from(bounds.size.height) - 84.0).max(1.0),
+            },
+            self.document.width(),
+            self.document.height(),
+        )?;
+        Some((
+            (viewport.content.x + point.x * viewport.scale) as f32,
+            (viewport.content.y + point.y * viewport.scale) as f32,
+        ))
     }
 
     fn copy_selection(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -182,7 +256,7 @@ impl CaptureOverlay {
         let bounds = hitbox.bounds;
         // Leave the bottom toolbar interactive instead of treating it as a
         // selection start.
-        if event.position.y >= bounds.bottom() - px(92.0) {
+        if event.position.y >= bounds.bottom() {
             return;
         }
 
@@ -193,6 +267,7 @@ impl CaptureOverlay {
             self.document.height(),
             false,
         ) {
+            self.cursor = Some(point);
             self.drag_start = Some(point);
             self.drag_current = Some(point);
             self.selection = None;
@@ -207,20 +282,25 @@ impl CaptureOverlay {
         hitbox: &Hitbox,
         cx: &mut Context<Self>,
     ) {
-        if phase != DispatchPhase::Bubble || self.drag_start.is_none() {
+        if phase != DispatchPhase::Bubble {
             return;
         }
 
-        if let Some(point) = Self::pointer_to_image(
+        let Some(point) = Self::pointer_to_image(
             event.position,
             hitbox.bounds,
             self.document.width(),
             self.document.height(),
             true,
-        ) {
+        ) else {
+            return;
+        };
+
+        self.cursor = Some(point);
+        if self.drag_start.is_some() {
             self.drag_current = Some(point);
-            cx.notify();
         }
+        cx.notify();
     }
 
     fn finish_drag(
@@ -247,6 +327,7 @@ impl CaptureOverlay {
         .or(self.drag_current);
 
         self.drag_current = None;
+        self.cursor = end;
         self.selection = end.and_then(|end| {
             SelectionRect::from_points(
                 start,
@@ -259,19 +340,14 @@ impl CaptureOverlay {
     }
 
     fn selection_ui_rect(&self, bounds: Bounds<gpui::Pixels>) -> Option<(f32, f32, f32, f32)> {
-        let selection = self.selection.or_else(|| {
-            let (Some(start), Some(end)) = (self.drag_start, self.drag_current) else {
-                return None;
-            };
-            SelectionRect::from_points(start, end, self.document.width(), self.document.height())
-        })?;
+        let selection = self.current_selection()?;
 
         let viewport = ImageViewport::contain(
             Rect {
                 x: 0.0,
                 y: 0.0,
                 width: f64::from(bounds.size.width),
-                height: f64::from(bounds.size.height),
+                height: (f64::from(bounds.size.height) - 84.0).max(1.0),
             },
             self.document.width(),
             self.document.height(),
@@ -313,8 +389,18 @@ impl Render for CaptureOverlay {
             .document
             .preview_path()
             .map(|path| path.to_path_buf());
-        let selection_ui = self.selection_ui_rect(_window.bounds());
-        let has_selection = self.selection.is_some();
+        let bounds = _window.bounds();
+        let selection_ui = self.selection_ui_rect(bounds);
+        let current_selection = self.current_selection();
+        let has_selection = current_selection.is_some();
+        let selection_details = current_selection.map(|selection| {
+            format!(
+                "{} × {} px",
+                selection.rect.width.round() as u32,
+                selection.rect.height.round() as u32,
+            )
+        });
+        let cursor_ui = self.cursor_ui_position(bounds);
 
         div()
             .size_full()
@@ -329,23 +415,67 @@ impl Render for CaptureOverlay {
             }))
             .when_some(preview, |root, path| {
                 root.child(
-                    img(path)
-                        .size_full()
-                        .object_fit(ObjectFit::Contain),
+                    div()
+                        .absolute()
+                        .left(px(0.0))
+                        .top(px(0.0))
+                        .right(px(0.0))
+                        .bottom(px(84.0))
+                        .child(
+                            img(path)
+                                .size_full()
+                                .object_fit(ObjectFit::Contain),
+                        ),
                 )
+            })
+            .child({
+                let mut shade = div()
+                    .absolute()
+                    .left(px(0.0))
+                    .top(px(0.0))
+                    .right(px(0.0))
+                    .bottom(px(84.0));
+                if let Some((x, y, width, height)) = selection_ui {
+                    let screen_width = f32::from(bounds.size.width);
+                    let content_height = (f32::from(bounds.size.height) - 84.0).max(1.0);
+                    let shade_color = rgba(0x00000058);
+
+                    if y > 0.0 {
+                        shade = shade.child(
+                            div().absolute().left(px(0.0)).right(px(0.0))
+                                .top(px(0.0)).h(px(y)).bg(shade_color),
+                        );
+                    }
+                    if y + height < content_height {
+                        shade = shade.child(
+                            div().absolute().left(px(0.0)).right(px(0.0))
+                                .top(px(y + height)).bottom(px(0.0)).bg(shade_color),
+                        );
+                    }
+                    if x > 0.0 {
+                        shade = shade.child(
+                            div().absolute().left(px(0.0)).top(px(y))
+                                .w(px(x)).h(px(height)).bg(shade_color),
+                        );
+                    }
+                    if x + width < screen_width {
+                        shade = shade.child(
+                            div().absolute().left(px(x + width)).right(px(0.0))
+                                .top(px(y)).h(px(height)).bg(shade_color),
+                        );
+                    }
+                    shade
+                } else {
+                    shade.bg(rgba(0x00000058))
+                }
             })
             .child(
                 div()
                     .absolute()
-                    .inset_0()
-                    .bg(rgba(0x00000058))
-                    .child(
-                        div()
-                            .absolute()
-                            .left(px(0.0))
-                            .right(px(0.0))
-                            .bottom(px(0.0))
-                            .h(px(84.0))
+                    .left(px(0.0))
+                    .right(px(0.0))
+                    .bottom(px(0.0))
+                    .h(px(84.0))
                             .px(px(24.0))
                             .flex()
                             .items_center()
@@ -372,13 +502,36 @@ impl Render for CaptureOverlay {
                                         div()
                                             .text_size(px(12.0))
                                             .text_color(rgb(0xaeb5c2))
-                                            .child(self.status.clone().unwrap_or_else(|| "Enter 复制 · Esc 取消".to_owned())),
+                                            .child(self.status.clone().or_else(|| selection_details.clone()).unwrap_or_else(|| {
+                                                "Enter / Ctrl+C 复制 · Ctrl+S 保存 · Ctrl+T 贴图 · Ctrl+A 全屏 · Esc 取消".to_owned()
+                                            })),
                                     ),
                             )
                             .child(
                                 div()
                                     .flex()
                                     .gap(px(8.0))
+                                    .child(Self::toolbar_button(
+                                        "capture-fullscreen",
+                                        "全屏 Ctrl+A",
+                                        0x3c424d,
+                                        |this, _window, cx| {
+                                            this.selection = SelectionRect::from_points(
+                                                Point { x: 0.0, y: 0.0 },
+                                                Point {
+                                                    x: f64::from(this.document.width()),
+                                                    y: f64::from(this.document.height()),
+                                                },
+                                                this.document.width(),
+                                                this.document.height(),
+                                            );
+                                            this.drag_start = None;
+                                            this.drag_current = None;
+                                            this.status = Some("已选择整个屏幕。".into());
+                                            cx.notify();
+                                        },
+                                        cx,
+                                    ))
                                     .when(has_selection, |row| {
                                         row.child(Self::toolbar_button(
                                             "capture-copy",
@@ -404,7 +557,7 @@ impl Render for CaptureOverlay {
                                     })
                                     .child(Self::toolbar_button(
                                         "capture-cancel",
-                                        "取消",
+                                        "取消 Esc",
                                         0x3c424d,
                                         |this, window, cx| {
                                             this.close_overlay(window, cx);
@@ -424,7 +577,27 @@ impl Render for CaptureOverlay {
                         .h(px(height))
                         .border_2()
                         .border_color(rgb(0x55d6be))
-                        .bg(rgba(0x55d6be20)),
+                        .bg(rgba(0x55d6be12)),
+                )
+            })
+            .when_some(cursor_ui, |root, (x, y)| {
+                root.child(
+                    div()
+                        .absolute()
+                        .left(px(0.0))
+                        .right(px(0.0))
+                        .top(px(y))
+                        .h(px(1.0))
+                        .bg(rgba(0xffffffb0)),
+                )
+                .child(
+                    div()
+                        .absolute()
+                        .left(px(x))
+                        .top(px(0.0))
+                        .bottom(px(84.0))
+                        .w(px(1.0))
+                        .bg(rgba(0xffffffb0)),
                 )
             })
             .child(
