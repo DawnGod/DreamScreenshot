@@ -454,26 +454,46 @@ impl Render for CaptureOverlay {
 
                     if y > 0.0 {
                         shade = shade.child(
-                            div().absolute().left(px(0.0)).right(px(0.0))
-                                .top(px(0.0)).h(px(y)).bg(shade_color),
+                            div()
+                                .absolute()
+                                .left(px(0.0))
+                                .right(px(0.0))
+                                .top(px(0.0))
+                                .h(px(y))
+                                .bg(shade_color),
                         );
                     }
                     if y + height < content_height {
                         shade = shade.child(
-                            div().absolute().left(px(0.0)).right(px(0.0))
-                                .top(px(y + height)).bottom(px(0.0)).bg(shade_color),
+                            div()
+                                .absolute()
+                                .left(px(0.0))
+                                .right(px(0.0))
+                                .top(px(y + height))
+                                .bottom(px(0.0))
+                                .bg(shade_color),
                         );
                     }
                     if x > 0.0 {
                         shade = shade.child(
-                            div().absolute().left(px(0.0)).top(px(y))
-                                .w(px(x)).h(px(height)).bg(shade_color),
+                            div()
+                                .absolute()
+                                .left(px(0.0))
+                                .top(px(y))
+                                .w(px(x))
+                                .h(px(height))
+                                .bg(shade_color),
                         );
                     }
                     if x + width < screen_width {
                         shade = shade.child(
-                            div().absolute().left(px(x + width)).right(px(0.0))
-                                .top(px(y)).h(px(height)).bg(shade_color),
+                            div()
+                                .absolute()
+                                .left(px(x + width))
+                                .right(px(0.0))
+                                .top(px(y))
+                                .h(px(height))
+                                .bg(shade_color),
                         );
                     }
                     shade
@@ -488,95 +508,100 @@ impl Render for CaptureOverlay {
                     .right(px(0.0))
                     .bottom(px(0.0))
                     .h(px(84.0))
-                            .px(px(24.0))
+                    .px(px(24.0))
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .bg(rgba(0x17191fee))
+                    .border_t_1()
+                    .border_color(rgb(0x454c59))
+                    .child(
+                        div()
                             .flex()
-                            .items_center()
-                            .justify_between()
-                            .bg(rgba(0x17191fee))
-                            .border_t_1()
-                            .border_color(rgb(0x454c59))
+                            .flex_col()
+                            .gap(px(4.0))
                             .child(
                                 div()
-                                    .flex()
-                                    .flex_col()
-                                    .gap(px(4.0))
-                                    .child(
-                                        div()
-                                            .text_size(px(15.0))
-                                            .text_color(rgb(0xffffff))
-                                            .child(if has_selection {
-                                                "已选择区域"
-                                            } else {
-                                                "拖动鼠标选择截图区域"
-                                            }),
-                                    )
-                                    .child(
-                                        div()
-                                            .text_size(px(12.0))
-                                            .text_color(rgb(0xaeb5c2))
-                                            .child(self.status.clone().or_else(|| selection_details.clone()).unwrap_or_else(|| {
-                                                "Enter / Ctrl+C 复制 · Ctrl+S 保存 · Ctrl+T 贴图 · Ctrl+A 全屏 · Esc 取消".to_owned()
-                                            })),
-                                    ),
+                                    .text_size(px(15.0))
+                                    .text_color(rgb(0xffffff))
+                                    .child(if has_selection {
+                                        "已选择区域"
+                                    } else {
+                                        "拖动鼠标选择截图区域"
+                                    }),
                             )
                             .child(
                                 div()
-                                    .flex()
-                                    .gap(px(8.0))
-                                    .child(Self::toolbar_button(
-                                        "capture-fullscreen",
-                                        "全屏 Ctrl+A",
-                                        0x3c424d,
-                                        |this, _window, cx| {
-                                            this.selection = SelectionRect::from_points(
-                                                Point { x: 0.0, y: 0.0 },
-                                                Point {
-                                                    x: f64::from(this.document.width()),
-                                                    y: f64::from(this.document.height()),
-                                                },
-                                                this.document.width(),
-                                                this.document.height(),
-                                            );
-                                            this.drag_start = None;
-                                            this.drag_current = None;
-                                            this.status = Some("已选择整个屏幕。".into());
-                                            cx.notify();
-                                        },
-                                        cx,
-                                    ))
-                                    .when(has_selection, |row| {
-                                        row.child(Self::toolbar_button(
-                                            "capture-copy",
-                                            "复制",
-                                            0x276749,
-                                            |this, window, cx| this.copy_selection(window, cx),
-                                            cx,
-                                        ))
-                                        .child(Self::toolbar_button(
-                                            "capture-save",
-                                            "保存",
-                                            0x354b70,
-                                            |this, window, cx| this.save_selection(window, cx),
-                                            cx,
-                                        ))
-                                        .child(Self::toolbar_button(
-                                            "capture-pin",
-                                            "贴图",
-                                            0x8a6d2f,
-                                            |this, window, cx| this.pin_selection(window, cx),
-                                            cx,
-                                        ))
-                                    })
-                                    .child(Self::toolbar_button(
-                                        "capture-cancel",
-                                        "取消 Esc",
-                                        0x3c424d,
-                                        |this, window, cx| {
-                                            this.close_overlay(window, cx);
-                                        },
-                                        cx,
-                                    )),
+                                    .text_size(px(12.0))
+                                    .text_color(rgb(0xaeb5c2))
+                                    .child(
+                                        self.status
+                                            .clone()
+                                            .or_else(|| selection_details.clone())
+                                            .unwrap_or_else(|| {
+                                                "Enter / Ctrl+C 复制 · Ctrl+S 保存 · Ctrl+T 贴图 · Ctrl+A 全屏 · Esc 取消"
+                                                    .to_owned()
+                                            }),
+                                    ),
                             ),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .gap(px(8.0))
+                            .child(Self::toolbar_button(
+                                "capture-fullscreen",
+                                "全屏 Ctrl+A",
+                                0x3c424d,
+                                |this, _window, cx| {
+                                    this.selection = SelectionRect::from_points(
+                                        Point { x: 0.0, y: 0.0 },
+                                        Point {
+                                            x: f64::from(this.document.width()),
+                                            y: f64::from(this.document.height()),
+                                        },
+                                        this.document.width(),
+                                        this.document.height(),
+                                    );
+                                    this.drag_start = None;
+                                    this.drag_current = None;
+                                    this.status = Some("已选择整个屏幕。".into());
+                                    cx.notify();
+                                },
+                                cx,
+                            ))
+                            .when(has_selection, |row| {
+                                row.child(Self::toolbar_button(
+                                    "capture-copy",
+                                    "复制",
+                                    0x276749,
+                                    |this, window, cx| this.copy_selection(window, cx),
+                                    cx,
+                                ))
+                                .child(Self::toolbar_button(
+                                    "capture-save",
+                                    "保存",
+                                    0x354b70,
+                                    |this, window, cx| this.save_selection(window, cx),
+                                    cx,
+                                ))
+                                .child(Self::toolbar_button(
+                                    "capture-pin",
+                                    "贴图",
+                                    0x8a6d2f,
+                                    |this, window, cx| this.pin_selection(window, cx),
+                                    cx,
+                                ))
+                            })
+                            .child(Self::toolbar_button(
+                                "capture-cancel",
+                                "取消 Esc",
+                                0x3c424d,
+                                |this, window, cx| {
+                                    this.close_overlay(window, cx);
+                                },
+                                cx,
+                            )),
                     ),
             )
             .when_some(selection_ui, |root, (x, y, width, height)| {
