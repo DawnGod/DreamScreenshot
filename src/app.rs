@@ -591,7 +591,7 @@ impl DreamScreenshotApp {
             .child("F1：全局截图。F3：将剪贴板中的图像或文本贴到桌面。")
             .child("贴图窗口：滚轮缩放，Ctrl + 滚轮调整透明度，1/2 旋转，3/4 翻转。")
             .child("剪贴板历史默认保留最近 100 条未置顶内容；置顶内容不会被自动清理。")
-            .child("历史数据库位于当前 Windows 用户的 %APPDATA%\\DreamScreenshot\\clipboard-history.sqlite3。")
+            .child("历史数据库位于当前 Windows 用户的 %LOCALAPPDATA%\\DreamScreenshot\\clipboard-history.sqlite3。")
             .child("OCR 需要单独安装 Tesseract 及对应语言数据。")
     }
 
@@ -668,6 +668,7 @@ impl DreamScreenshotApp {
         self.status = match tool {
             AnnotationTool::Select => "选择工具：点击并拖动标注可移动；拖动空白区域可框选 OCR 选区。".into(),
             AnnotationTool::Rectangle => "矩形工具：在图片上拖动以绘制矩形。".into(),
+            AnnotationTool::Ellipse => "椭圆工具：在图片上拖动以绘制椭圆。".into(),
             AnnotationTool::Arrow => "箭头工具：从起点拖到终点以绘制箭头。".into(),
             AnnotationTool::Freehand => "画笔工具：按住鼠标左键自由绘制。".into(),
             AnnotationTool::Text => "文字工具：先编辑文字内容，再点击图片放置标注。".into(),
