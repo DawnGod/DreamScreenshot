@@ -354,12 +354,15 @@ impl DreamScreenshotApp {
             let result = cx.background_spawn(async move {
                 std::thread::sleep(Duration::from_millis(140));
                 let captured = capture::capture_primary_monitor()?;
-                ImageDocument::from_capture(captured.image, captured.info.name)
+                let window_regions =
+                    capture::list_window_regions(&captured.info).unwrap_or_default();
+                let document = ImageDocument::from_capture(captured.image, captured.info.name)?;
+                Ok((document, window_regions))
             }).await;
 
             let _ = this.update(cx, |this, cx| {
                 match result {
-                    Ok(document) => {
+                    Ok((document, window_regions)) => {
                         let bounds = cx
                             .primary_display()
                             .map(|display| display.bounds())
@@ -375,7 +378,9 @@ impl DreamScreenshotApp {
 
                         let capture_active = Arc::clone(&this.capture_overlay_active);
                         match cx.open_window(options, move |_, cx| {
-                            cx.new(|_| CaptureOverlay::new(document, capture_active))
+                            cx.new(|_| {
+                                CaptureOverlay::new(document, capture_active, window_regions)
+                            })
                         }) {
                             Ok(_handle) => cx.activate(true),
                             Err(error) => {
