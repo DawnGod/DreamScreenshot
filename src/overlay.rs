@@ -15,9 +15,9 @@ mod windows {
     use windows_sys::Win32::{
         Foundation::{GetLastError, IsWindow, SetLastError},
         UI::WindowsAndMessaging::{
-            GetWindowLongPtrW, SetWindowLongPtrW, SetWindowPos, ShowWindow, GWL_EXSTYLE, HWND_NOTOPMOST,
-            HWND_TOPMOST, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SW_HIDE, SW_SHOW, WS_EX_LAYERED,
-            WS_EX_TRANSPARENT,
+            GWL_EXSTYLE, GetWindowLongPtrW, HWND_NOTOPMOST, HWND_TOPMOST, SW_HIDE, SW_SHOW,
+            SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SetWindowLongPtrW, SetWindowPos, ShowWindow,
+            WS_EX_LAYERED, WS_EX_TRANSPARENT,
         },
     };
 
@@ -25,7 +25,9 @@ mod windows {
     static CLICK_THROUGH: AtomicBool = AtomicBool::new(false);
 
     fn hwnd(window: &Window) -> anyhow::Result<windows_sys::Win32::Foundation::HWND> {
-        let handle = window.window_handle().context("getting native GPUI window handle")?;
+        let handle = window
+            .window_handle()
+            .context("getting native GPUI window handle")?;
         match handle.as_raw() {
             RawWindowHandle::Win32(handle) => Ok(handle.hwnd.get() as _),
             _ => bail!("the supplied GPUI window is not backed by a Win32 HWND"),
@@ -72,7 +74,9 @@ mod windows {
                 ) == 0
                 {
                     let error = GetLastError();
-                    bail!("SetWindowPos failed while applying overlay style (Windows error {error})");
+                    bail!(
+                        "SetWindowPos failed while applying overlay style (Windows error {error})"
+                    );
                 }
             }
         }
@@ -118,7 +122,11 @@ mod windows {
 
     pub(super) fn set_always_on_top(window: &Window, enabled: bool) -> anyhow::Result<()> {
         let hwnd = hwnd(window)?;
-        let insert_after = if enabled { HWND_TOPMOST } else { HWND_NOTOPMOST };
+        let insert_after = if enabled {
+            HWND_TOPMOST
+        } else {
+            HWND_NOTOPMOST
+        };
         unsafe {
             if SetWindowPos(
                 hwnd,

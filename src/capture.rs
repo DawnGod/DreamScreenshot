@@ -1,5 +1,5 @@
-use anyhow::{bail, Context, Result};
-use image::{imageops, DynamicImage, ImageFormat, Rgba, RgbaImage};
+use anyhow::{Context, Result, bail};
+use image::{DynamicImage, ImageFormat, Rgba, RgbaImage, imageops};
 use serde::{Deserialize, Serialize};
 use std::io::Cursor;
 use xcap::Monitor;
@@ -137,7 +137,9 @@ pub fn capture_primary_monitor() -> Result<DynamicImage> {
         .find(|monitor| monitor.is_primary().unwrap_or(false))
         .or_else(|| monitors.first())
         .context("no monitor available")?;
-    let image = monitor.capture_image().context("capturing primary monitor")?;
+    let image = monitor
+        .capture_image()
+        .context("capturing primary monitor")?;
     Ok(DynamicImage::ImageRgba8(image))
 }
 
@@ -171,12 +173,9 @@ pub fn crop_absolute(
         bail!("crop rectangle is outside the captured virtual desktop");
     }
 
-    Ok(desktop.image.crop_imm(
-        image_x as u32,
-        image_y as u32,
-        width,
-        height,
-    ))
+    Ok(desktop
+        .image
+        .crop_imm(image_x as u32, image_y as u32, width, height))
 }
 
 pub fn encode_png(image: &DynamicImage) -> Result<Vec<u8>> {

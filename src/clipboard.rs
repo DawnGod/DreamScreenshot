@@ -6,9 +6,15 @@ use std::borrow::Cow;
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum ClipboardPayload {
-    Text { text: String },
+    Text {
+        text: String,
+    },
     /// Raw, tightly packed RGBA8 pixels (not PNG bytes).
-    Image { rgba: Vec<u8>, width: u32, height: u32 },
+    Image {
+        rgba: Vec<u8>,
+        width: u32,
+        height: u32,
+    },
 }
 
 /// Portable adapter for text and bitmap clipboard data.
@@ -19,7 +25,9 @@ pub struct ClipboardReader {
 
 impl ClipboardReader {
     pub fn new() -> Result<Self> {
-        Ok(Self { clipboard: Clipboard::new().context("opening system clipboard")? })
+        Ok(Self {
+            clipboard: Clipboard::new().context("opening system clipboard")?,
+        })
     }
 
     pub fn read(&mut self) -> Result<Option<ClipboardPayload>> {
@@ -31,7 +39,8 @@ impl ClipboardReader {
 
         if let Ok(image) = self.clipboard.get_image() {
             let width = u32::try_from(image.width).context("clipboard image width exceeds u32")?;
-            let height = u32::try_from(image.height).context("clipboard image height exceeds u32")?;
+            let height =
+                u32::try_from(image.height).context("clipboard image height exceeds u32")?;
             let expected = u64::from(width) * u64::from(height) * 4;
             if expected != image.bytes.len() as u64 {
                 anyhow::bail!("clipboard returned an invalid RGBA image buffer");
@@ -55,11 +64,15 @@ pub struct ClipboardWriter {
 
 impl ClipboardWriter {
     pub fn new() -> Result<Self> {
-        Ok(Self { clipboard: Clipboard::new().context("opening system clipboard")? })
+        Ok(Self {
+            clipboard: Clipboard::new().context("opening system clipboard")?,
+        })
     }
 
     pub fn set_text(&mut self, text: impl Into<String>) -> Result<()> {
-        self.clipboard.set_text(text.into()).context("writing text to clipboard")
+        self.clipboard
+            .set_text(text.into())
+            .context("writing text to clipboard")
     }
 
     pub fn set_rgba_image(&mut self, width: u32, height: u32, rgba: Vec<u8>) -> Result<()> {

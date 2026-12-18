@@ -42,7 +42,11 @@ pub struct DreamScreenshotApp {
 impl DreamScreenshotApp {
     pub fn new(cx: &mut Context<Self>) -> Self {
         let (sender, receiver) = async_channel::unbounded();
-        cx.bind_keys([KeyBinding::new("ctrl-c", CopyImage, Some("DreamScreenshot"))]);
+        cx.bind_keys([KeyBinding::new(
+            "ctrl-c",
+            CopyImage,
+            Some("DreamScreenshot"),
+        )]);
 
         if let Err(error) = hotkey::start_global_hotkeys(sender) {
             eprintln!("DreamScreenshot: unable to start global hotkeys: {error:#}");
@@ -51,7 +55,9 @@ impl DreamScreenshotApp {
         cx.spawn(async move |this, cx| {
             while let Ok(hotkey) = receiver.recv().await {
                 if this
-                    .update(cx, |view, window, cx| view.handle_hotkey(hotkey, window, cx))
+                    .update(cx, |view, window, cx| {
+                        view.handle_hotkey(hotkey, window, cx)
+                    })
                     .is_err()
                 {
                     break;
@@ -77,12 +83,7 @@ impl DreamScreenshotApp {
         self.copy_image(cx);
     }
 
-    fn handle_hotkey(
-        &mut self,
-        hotkey: GlobalHotkey,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
+    fn handle_hotkey(&mut self, hotkey: GlobalHotkey, window: &mut Window, cx: &mut Context<Self>) {
         match hotkey {
             GlobalHotkey::Capture => self.begin_capture(window, cx),
             GlobalHotkey::PinLatest => self.pin_latest(cx),
@@ -182,7 +183,10 @@ impl DreamScreenshotApp {
             return;
         };
 
-        let min_dimension = document.base_image().width().min(document.base_image().height()) as f32;
+        let min_dimension = document
+            .base_image()
+            .width()
+            .min(document.base_image().height()) as f32;
         document.add_annotation(Annotation::new(
             AnnotationKind::Text {
                 x: position.0,
@@ -194,7 +198,10 @@ impl DreamScreenshotApp {
             1.0,
         ));
         self.refresh_preview();
-        self.status = format!("已在 ({:.0}, {:.0}) 放置文字：{text}", position.0, position.1);
+        self.status = format!(
+            "已在 ({:.0}, {:.0}) 放置文字：{text}",
+            position.0, position.1
+        );
         cx.notify();
     }
 
@@ -210,10 +217,7 @@ impl DreamScreenshotApp {
 
         match self.active_tool {
             EditorTool::Text => self.add_text_at(image_point, cx),
-            EditorTool::Crop
-            | EditorTool::Rectangle
-            | EditorTool::Arrow
-            | EditorTool::Freehand => {
+            EditorTool::Crop | EditorTool::Rectangle | EditorTool::Arrow | EditorTool::Freehand => {
                 self.drag_start = Some(image_point);
                 self.drag_end = Some(image_point);
                 self.freehand_points.clear();
@@ -297,11 +301,19 @@ impl DreamScreenshotApp {
         }
 
         if let Some(document) = &mut self.document {
-            let stroke = (document.base_image().width().min(document.base_image().height()) as f32
+            let stroke = (document
+                .base_image()
+                .width()
+                .min(document.base_image().height()) as f32
                 / 600.0)
                 .max(2.0);
             document.add_annotation(Annotation::new(
-                AnnotationKind::Rectangle { x, y, width, height },
+                AnnotationKind::Rectangle {
+                    x,
+                    y,
+                    width,
+                    height,
+                },
                 "#ff3b30",
                 stroke,
             ));
@@ -319,7 +331,10 @@ impl DreamScreenshotApp {
         }
 
         if let Some(document) = &mut self.document {
-            let stroke = (document.base_image().width().min(document.base_image().height()) as f32
+            let stroke = (document
+                .base_image()
+                .width()
+                .min(document.base_image().height()) as f32
                 / 600.0)
                 .max(2.0);
             document.add_annotation(Annotation::new(
@@ -340,17 +355,22 @@ impl DreamScreenshotApp {
 
     fn add_freehand(&mut self, end: (f32, f32), cx: &mut Context<Self>) {
         if self.freehand_points.is_empty() {
-            self.freehand_points.push(AnnotationPoint { x: end.0, y: end.1 });
+            self.freehand_points
+                .push(AnnotationPoint { x: end.0, y: end.1 });
         } else if self
             .freehand_points
             .last()
             .is_none_or(|last| (last.x - end.0).hypot(last.y - end.1) > 0.5)
         {
-            self.freehand_points.push(AnnotationPoint { x: end.0, y: end.1 });
+            self.freehand_points
+                .push(AnnotationPoint { x: end.0, y: end.1 });
         }
 
         if let Some(document) = &mut self.document {
-            let stroke = (document.base_image().width().min(document.base_image().height()) as f32
+            let stroke = (document
+                .base_image()
+                .width()
+                .min(document.base_image().height()) as f32
                 / 700.0)
                 .max(2.0);
             document.add_annotation(Annotation::new(
@@ -361,7 +381,10 @@ impl DreamScreenshotApp {
                 stroke,
             ));
             self.refresh_preview();
-            self.status = format!("已绘制画笔笔迹（{} 个采样点）。", self.freehand_points.len());
+            self.status = format!(
+                "已绘制画笔笔迹（{} 个采样点）。",
+                self.freehand_points.len()
+            );
         }
         cx.notify();
     }
@@ -421,10 +444,7 @@ impl DreamScreenshotApp {
         if clamp_to_image {
             local_x = local_x.clamp(0.0, panel_width);
             local_y = local_y.clamp(0.0, panel_height);
-        } else if local_x < 0.0
-            || local_y < 0.0
-            || local_x > panel_width
-            || local_y > panel_height
+        } else if local_x < 0.0 || local_y < 0.0 || local_x > panel_width || local_y > panel_height
         {
             return None;
         }
@@ -439,10 +459,7 @@ impl DreamScreenshotApp {
         let image_y = (local_y - offset_y) / scale;
 
         if !clamp_to_image
-            && (image_x < 0.0
-                || image_y < 0.0
-                || image_x >= image_width
-                || image_y >= image_height)
+            && (image_x < 0.0 || image_y < 0.0 || image_x >= image_width || image_y >= image_height)
         {
             return None;
         }
@@ -514,11 +531,7 @@ impl DreamScreenshotApp {
             }
         };
 
-        let bounds = WindowBounds::Windowed(Bounds::centered(
-            None,
-            size(px(720.0), px(480.0)),
-            cx,
-        ));
+        let bounds = WindowBounds::Windowed(Bounds::centered(None, size(px(720.0), px(480.0)), cx));
         let result = cx.open_window(
             WindowOptions {
                 window_bounds: Some(bounds),
@@ -534,7 +547,9 @@ impl DreamScreenshotApp {
         );
 
         match result {
-            Ok(_) => self.status = "已创建置顶贴图窗口。F4 可切换鼠标穿透；再次按 F4 恢复交互。".into(),
+            Ok(_) => {
+                self.status = "已创建置顶贴图窗口。F4 可切换鼠标穿透；再次按 F4 恢复交互。".into()
+            }
             Err(error) => self.status = format!("创建贴图窗口失败：{error:#}"),
         }
         cx.notify();
@@ -578,10 +593,8 @@ impl Render for DreamScreenshotApp {
         let has_image = self.document.is_some();
         let active_tool = self.active_tool;
 
-        let selection_overlay: Option<AnyElement> = self
-            .drag_start
-            .zip(self.drag_end)
-            .and_then(|(start, end)| {
+        let selection_overlay: Option<AnyElement> =
+            self.drag_start.zip(self.drag_end).and_then(|(start, end)| {
                 let document = self.document.as_ref()?;
                 let panel_width = window.bounds().size.width.0 - PAGE_PADDING * 2.0;
                 let panel_height = window.bounds().size.height.0 - PREVIEW_TOP - PREVIEW_BOTTOM;
@@ -702,23 +715,67 @@ impl Render for DreamScreenshotApp {
                     .flex()
                     .items_center()
                     .gap(px(8.0))
-                    .child(tool_button("截图 F1", false, cx.listener(|this, _, window, cx| this.begin_capture(window, cx))))
-                    .child(tool_button("裁剪", active_tool == EditorTool::Crop, cx.listener(|this, _, _, cx| this.select_tool(EditorTool::Crop, cx))))
-                    .child(tool_button("复制 Ctrl+C", false, cx.listener(|this, _, _, cx| this.copy_image(cx))))
-                    .child(tool_button("保存 PNG", false, cx.listener(|this, _, _, cx| this.save_image(cx))))
-                    .child(tool_button("贴图 F3", false, cx.listener(|this, _, _, cx| this.pin_latest(cx)))),
+                    .child(tool_button(
+                        "截图 F1",
+                        false,
+                        cx.listener(|this, _, window, cx| this.begin_capture(window, cx)),
+                    ))
+                    .child(tool_button(
+                        "裁剪",
+                        active_tool == EditorTool::Crop,
+                        cx.listener(|this, _, _, cx| this.select_tool(EditorTool::Crop, cx)),
+                    ))
+                    .child(tool_button(
+                        "复制 Ctrl+C",
+                        false,
+                        cx.listener(|this, _, _, cx| this.copy_image(cx)),
+                    ))
+                    .child(tool_button(
+                        "保存 PNG",
+                        false,
+                        cx.listener(|this, _, _, cx| this.save_image(cx)),
+                    ))
+                    .child(tool_button(
+                        "贴图 F3",
+                        false,
+                        cx.listener(|this, _, _, cx| this.pin_latest(cx)),
+                    )),
             )
             .child(
                 div()
                     .flex()
                     .items_center()
                     .gap(px(8.0))
-                    .child(tool_button("矩形", active_tool == EditorTool::Rectangle, cx.listener(|this, _, _, cx| this.select_tool(EditorTool::Rectangle, cx))))
-                    .child(tool_button("箭头", active_tool == EditorTool::Arrow, cx.listener(|this, _, _, cx| this.select_tool(EditorTool::Arrow, cx))))
-                    .child(tool_button("画笔", active_tool == EditorTool::Freehand, cx.listener(|this, _, _, cx| this.select_tool(EditorTool::Freehand, cx))))
-                    .child(tool_button("文字", active_tool == EditorTool::Text, cx.listener(|this, _, _, cx| this.select_tool(EditorTool::Text, cx))))
-                    .child(tool_button("撤销", false, cx.listener(|this, _, _, cx| this.undo_annotation(cx))))
-                    .child(tool_button("清除", false, cx.listener(|this, _, _, cx| this.clear_annotations(cx)))),
+                    .child(tool_button(
+                        "矩形",
+                        active_tool == EditorTool::Rectangle,
+                        cx.listener(|this, _, _, cx| this.select_tool(EditorTool::Rectangle, cx)),
+                    ))
+                    .child(tool_button(
+                        "箭头",
+                        active_tool == EditorTool::Arrow,
+                        cx.listener(|this, _, _, cx| this.select_tool(EditorTool::Arrow, cx)),
+                    ))
+                    .child(tool_button(
+                        "画笔",
+                        active_tool == EditorTool::Freehand,
+                        cx.listener(|this, _, _, cx| this.select_tool(EditorTool::Freehand, cx)),
+                    ))
+                    .child(tool_button(
+                        "文字",
+                        active_tool == EditorTool::Text,
+                        cx.listener(|this, _, _, cx| this.select_tool(EditorTool::Text, cx)),
+                    ))
+                    .child(tool_button(
+                        "撤销",
+                        false,
+                        cx.listener(|this, _, _, cx| this.undo_annotation(cx)),
+                    ))
+                    .child(tool_button(
+                        "清除",
+                        false,
+                        cx.listener(|this, _, _, cx| this.clear_annotations(cx)),
+                    )),
             )
             .child(
                 div()
@@ -740,16 +797,23 @@ impl Render for DreamScreenshotApp {
                     } else {
                         self.annotation_text.clone()
                     })
-                    .on_mouse_down(MouseButton::Left, cx.listener(|this, _, window, cx| {
-                        window.focus(&this.text_focus, cx);
-                    }))
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(|this, _, window, cx| {
+                            window.focus(&this.text_focus, cx);
+                        }),
+                    )
                     .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
                         if !this.text_focus.is_focused(window) {
                             return;
                         }
                         match event.keystroke.key.as_str() {
-                            "backspace" => { this.annotation_text.pop(); }
-                            "enter" => { this.annotation_text.push('\n'); }
+                            "backspace" => {
+                                this.annotation_text.pop();
+                            }
+                            "enter" => {
+                                this.annotation_text.push('\n');
+                            }
                             _ => {
                                 if !event.keystroke.modifiers.control {
                                     if let Some(text) = &event.keystroke.key_char {
@@ -822,9 +886,10 @@ struct PinnedImageView {
 
 impl Render for PinnedImageView {
     fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
-        div()
-            .size_full()
-            .bg(rgb(0x11151c))
-            .child(img(self.image_path.clone()).size_full().object_fit(ObjectFit::Contain))
+        div().size_full().bg(rgb(0x11151c)).child(
+            img(self.image_path.clone())
+                .size_full()
+                .object_fit(ObjectFit::Contain),
+        )
     }
 }

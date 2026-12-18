@@ -1,6 +1,6 @@
 use anyhow::Result;
 use chrono::{DateTime, Utc};
-use rusqlite::{params, Connection};
+use rusqlite::{Connection, params};
 use serde::{Deserialize, Serialize};
 use std::path::Path;
 use uuid::Uuid;
@@ -22,7 +22,9 @@ pub struct Store {
 
 impl Store {
     pub fn open(path: &Path) -> Result<Self> {
-        if let Some(parent) = path.parent() { std::fs::create_dir_all(parent)?; }
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent)?;
+        }
         let connection = Connection::open(path)?;
         connection.pragma_update(None, "journal_mode", "WAL")?;
         connection.pragma_update(None, "foreign_keys", "ON")?;
@@ -39,7 +41,7 @@ impl Store {
             );
             CREATE INDEX IF NOT EXISTS idx_clipboard_created ON clipboard_history(created_at DESC);
             CREATE INDEX IF NOT EXISTS idx_clipboard_kind ON clipboard_history(kind);
-            CREATE INDEX IF NOT EXISTS idx_clipboard_pinned ON clipboard_history(pinned);"
+            CREATE INDEX IF NOT EXISTS idx_clipboard_pinned ON clipboard_history(pinned);",
         )?;
         Ok(Self { connection })
     }
@@ -50,7 +52,12 @@ impl Store {
             "INSERT OR IGNORE INTO clipboard_history
              (id, kind, text_content, mime_type, created_at, content_hash)
              VALUES (?1, 'text', ?2, 'text/plain', ?3, ?4)",
-            params![Uuid::new_v4().to_string(), text, Utc::now().to_rfc3339(), hash],
+            params![
+                Uuid::new_v4().to_string(),
+                text,
+                Utc::now().to_rfc3339(),
+                hash
+            ],
         )?;
         Ok(changed > 0)
     }
@@ -59,15 +66,19 @@ impl Store {
         let mut statement = self.connection.prepare(
             "SELECT id, kind, text_content, mime_type, binary_content, created_at, pinned
              FROM clipboard_history WHERE text_content LIKE ?1
-             ORDER BY pinned DESC, created_at DESC LIMIT ?2"
+             ORDER BY pinned DESC, created_at DESC LIMIT ?2",
         )?;
         let rows = statement.query_map(params![format!("%{}%", query), limit as i64], |row| {
             let timestamp: String = row.get(5)?;
             Ok(HistoryItem {
-                id: row.get(0)?, kind: row.get(1)?, text_content: row.get(2)?,
-                mime_type: row.get(3)?, binary_content: row.get(4)?,
+                id: row.get(0)?,
+                kind: row.get(1)?,
+                text_content: row.get(2)?,
+                mime_type: row.get(3)?,
+                binary_content: row.get(4)?,
                 created_at: DateTime::parse_from_rfc3339(&timestamp)
-                    .map(|v| v.with_timezone(&Utc)).unwrap_or_else(|_| Utc::now()),
+                    .map(|v| v.with_timezone(&Utc))
+                    .unwrap_or_else(|_| Utc::now()),
                 pinned: row.get::<_, i64>(6)? != 0,
             })
         })?;

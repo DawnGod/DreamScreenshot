@@ -18,7 +18,7 @@ pub fn start_global_hotkeys(sender: Sender<GlobalHotkey>) -> Result<()> {
     use windows_sys::Win32::UI::{
         Input::KeyboardAndMouse::{VK_F1, VK_F3, VK_F4},
         WindowsAndMessaging::{
-            GetMessageW, RegisterHotKey, UnregisterHotKey, MSG, MOD_NOREPEAT, WM_HOTKEY,
+            GetMessageW, MOD_NOREPEAT, MSG, RegisterHotKey, UnregisterHotKey, WM_HOTKEY,
         },
     };
 

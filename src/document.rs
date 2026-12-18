@@ -4,7 +4,7 @@ use std::{fs::File, io::BufWriter, path::Path};
 use uuid::Uuid;
 
 use crate::{
-    annotation::{render_annotations, Annotation},
+    annotation::{Annotation, render_annotations},
     clipboard::ClipboardWriter,
 };
 
@@ -22,7 +22,10 @@ impl ImageDocument {
         if base_image.width() == 0 || base_image.height() == 0 {
             anyhow::bail!("image document cannot contain an empty image");
         }
-        Ok(Self { base_image, annotations: Vec::new() })
+        Ok(Self {
+            base_image,
+            annotations: Vec::new(),
+        })
     }
 
     pub fn base_image(&self) -> &DynamicImage {
@@ -120,14 +123,25 @@ mod tests {
         let base = DynamicImage::new_rgba8(16, 16);
         let mut document = ImageDocument::new(base.clone()).unwrap();
         let annotation = Annotation::new(
-            AnnotationKind::Rectangle { x: 1.0, y: 1.0, width: 10.0, height: 10.0 },
+            AnnotationKind::Rectangle {
+                x: 1.0,
+                y: 1.0,
+                width: 10.0,
+                height: 10.0,
+            },
             "#00ff00",
             2.0,
         );
         let id = annotation.id;
         document.add_annotation(annotation);
-        assert_ne!(document.rendered_image().unwrap().to_rgba8(), base.to_rgba8());
+        assert_ne!(
+            document.rendered_image().unwrap().to_rgba8(),
+            base.to_rgba8()
+        );
         assert!(document.remove_annotation(id));
-        assert_eq!(document.rendered_image().unwrap().to_rgba8(), base.to_rgba8());
+        assert_eq!(
+            document.rendered_image().unwrap().to_rgba8(),
+            base.to_rgba8()
+        );
     }
 }
