@@ -7,6 +7,8 @@ use std::path::PathBuf;
 
 use crate::image_document::ImageDocument;
 
+gpui::actions!(pin_window_actions, [ClosePinnedImage]);
+
 struct PinnedImageWindow {
     // Keep the document alive so generated preview files are not deleted.
     _document: ImageDocument,
@@ -16,6 +18,10 @@ struct PinnedImageWindow {
 }
 
 impl PinnedImageWindow {
+    fn close(&mut self, _: &ClosePinnedImage, window: &mut Window, _cx: &mut Context<Self>) {
+        window.remove_window();
+    }
+
     fn change_opacity(&mut self, delta: f32, cx: &mut Context<Self>) {
         self.opacity = (self.opacity + delta).clamp(0.15, 1.0);
         cx.notify();
@@ -34,6 +40,10 @@ impl Render for PinnedImageWindow {
         div()
             .size_full()
             .relative()
+            .key_context("DreamScreenshotPinnedImage")
+            .on_action(cx.listener(|this, action: &ClosePinnedImage, window, cx| {
+                this.close(action, window, cx);
+            }))
             .bg(rgb(0x111318))
             .child(
                 div()
@@ -44,12 +54,20 @@ impl Render for PinnedImageWindow {
                     .overflow_hidden()
                     .on_scroll_wheel(cx.listener(|this, event: &ScrollWheelEvent, _window, cx| {
                         let delta = event.delta.pixel_delta(px(16.0)).y;
-                        if delta < px(0.0) {
-                            this.scale = (this.scale * 1.12).min(5.0);
-                        } else if delta > px(0.0) {
-                            this.scale = (this.scale / 1.12).max(0.25);
+                        if event.modifiers.control {
+                            if delta < px(0.0) {
+                                this.change_opacity(-0.08, cx);
+                            } else if delta > px(0.0) {
+                                this.change_opacity(0.08, cx);
+                            }
+                        } else {
+                            if delta < px(0.0) {
+                                this.scale = (this.scale * 1.12).min(5.0);
+                            } else if delta > px(0.0) {
+                                this.scale = (this.scale / 1.12).max(0.25);
+                            }
+                            cx.notify();
                         }
-                        cx.notify();
                     }))
                     .child(
                         div()
@@ -161,6 +179,19 @@ impl Render for PinnedImageWindow {
                                         this.change_opacity(0.1, cx);
                                     }))
                                     .child("透明 +"),
+                            )
+                            .child(
+                                div()
+                                    .id("pin-close")
+                                    .px(px(8.0))
+                                    .py(px(5.0))
+                                    .rounded(px(5.0))
+                                    .bg(rgb(0x633b43))
+                                    .cursor_pointer()
+                                    .on_click(cx.listener(|this, _, window, cx| {
+                                        this.close(&ClosePinnedImage, window, cx);
+                                    }))
+                                    .child("关闭"),
                             ),
                     ),
             )
