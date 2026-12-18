@@ -2999,8 +2999,7 @@ impl Render for DreamScreenshotApp {
                                     .text_color(rgb(0x9aa5b5))
                                     .child(self.status.clone()),
                             ),
-                    ),
-
+                    )
                     })
                     .when(self.selected_tab == 1, |panel| {
                         panel.child(self.render_clipboard_history(cx))
