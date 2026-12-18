@@ -1,5 +1,3 @@
-#![recursion_limit = "512"]
-
 mod annotation;
 mod app;
 mod capture;
@@ -9,6 +7,7 @@ mod hotkey;
 mod ocr;
 mod overlay;
 mod storage;
+mod text_range;
 
 use gpui::prelude::*;
 use gpui::{App, Bounds, WindowBounds, WindowOptions, px, size};
