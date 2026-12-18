@@ -276,6 +276,7 @@ impl CaptureOverlay {
             self.document.width(),
             self.document.height(),
         );
+        self.capture_tool = CaptureTool::Region;
         self.drag_start = None;
         self.drag_current = None;
         self.window_candidate = None;
@@ -545,8 +546,9 @@ impl CaptureOverlay {
         .or(self.annotation_current)
         .or(self.drag_current);
 
-        if let Some(start) = self.annotation_start.take() {
+        if let Some(_start) = self.annotation_start.take() {
             if let Some(end) = end {
+                self.cursor = Some(end);
                 self.annotation_current = Some(end);
                 if let Some(annotation) = self.pending_annotation() {
                     self.push_annotation(annotation);
