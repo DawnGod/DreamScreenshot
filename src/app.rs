@@ -600,7 +600,8 @@ impl Render for DreamScreenshotApp {
             self.drag_start.zip(self.drag_end).and_then(|(start, end)| {
                 let document = self.document.as_ref()?;
                 let panel_width = window.viewport_size().width.as_f32() - PAGE_PADDING * 2.0;
-                let panel_height = window.viewport_size().height.as_f32() - PREVIEW_TOP - PREVIEW_BOTTOM;
+                let panel_height =
+                    window.viewport_size().height.as_f32() - PREVIEW_TOP - PREVIEW_BOTTOM;
                 let image_width = document.base_image().width() as f32;
                 let image_height = document.base_image().height() as f32;
                 let scale = (panel_width / image_width).min(panel_height / image_height);
