@@ -10,7 +10,7 @@ use crate::{
     document::ImageDocument,
     hotkey::{self, GlobalHotkey},
     overlay,
-    text_range::{utf16_to_utf8_offset, utf8_to_utf16_offset},
+    text_range::{utf8_to_utf16_offset, utf16_to_utf8_offset},
 };
 
 const PAGE_PADDING: f32 = 18.0;
@@ -1110,4 +1110,3 @@ impl Render for PinnedImageView {
         )
     }
 }
-
