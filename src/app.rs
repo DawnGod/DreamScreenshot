@@ -16,7 +16,7 @@ const PAGE_PADDING: f32 = 18.0;
 const PREVIEW_TOP: f32 = 242.0;
 const PREVIEW_BOTTOM: f32 = 18.0;
 
-actions!(dream_screenshot, [CopyImage]);
+actions!(dream_screenshot, [CopyImage, DeleteAnnotationCharacter, InsertAnnotationNewline]);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum EditorTool {
@@ -49,11 +49,19 @@ impl DreamScreenshotApp {
             eprintln!("DreamScreenshot: unable to register main editor HWND: {error:#}");
         }
         let (sender, receiver) = async_channel::unbounded();
-        cx.bind_keys([KeyBinding::new(
-            "ctrl-c",
-            CopyImage,
-            Some("DreamScreenshot"),
-        )]);
+        cx.bind_keys([
+            KeyBinding::new("ctrl-c", CopyImage, Some("DreamScreenshot")),
+            KeyBinding::new(
+                "backspace",
+                DeleteAnnotationCharacter,
+                Some("DreamScreenshot"),
+            ),
+            KeyBinding::new(
+                "enter",
+                InsertAnnotationNewline,
+                Some("DreamScreenshot"),
+            ),
+        ]);
 
         if let Err(error) = hotkey::start_global_hotkeys(sender) {
             eprintln!("DreamScreenshot: unable to start global hotkeys: {error:#}");
@@ -90,6 +98,48 @@ impl DreamScreenshotApp {
 
     fn copy_action(&mut self, _: &CopyImage, _window: &mut Window, cx: &mut Context<Self>) {
         self.copy_image(cx);
+    }
+
+    fn delete_annotation_character(
+        &mut self,
+        _: &DeleteAnnotationCharacter,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.text_focus.is_focused(window) {
+            return;
+        }
+
+        let range = if self.text_selection.is_empty() {
+            let end = self.text_selection.end;
+            let start = self.annotation_text[..end]
+                .char_indices()
+                .last()
+                .map(|(index, _)| index)
+                .unwrap_or(end);
+            start..end
+        } else {
+            self.text_selection.clone()
+        };
+
+        if range.is_empty() {
+            return;
+        }
+
+        let utf16_range = utf8_to_utf16_offset(&self.annotation_text, range.start)
+            ..utf8_to_utf16_offset(&self.annotation_text, range.end);
+        EntityInputHandler::replace_text_in_range(self, Some(utf16_range), "", window, cx);
+    }
+
+    fn insert_annotation_newline(
+        &mut self,
+        _: &InsertAnnotationNewline,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.text_focus.is_focused(window) {
+            EntityInputHandler::replace_text_in_range(self, None, "\\n", window, cx);
+        }
     }
 
     fn handle_hotkey(&mut self, hotkey: GlobalHotkey, window: &mut Window, cx: &mut Context<Self>) {
@@ -692,6 +742,8 @@ impl Render for DreamScreenshotApp {
         div()
             .key_context("DreamScreenshot")
             .on_action(cx.listener(Self::copy_action))
+            .on_action(cx.listener(Self::delete_annotation_character))
+            .on_action(cx.listener(Self::insert_annotation_newline))
             .flex()
             .flex_col()
             .size_full()
