@@ -126,6 +126,10 @@ fn main() {
                 KeyBinding::new("f1", app::StartCapture, Some("DreamScreenshot")),
                 KeyBinding::new("escape", capture_overlay::CancelCapture, Some("DreamScreenshotCaptureOverlay")),
                 KeyBinding::new("enter", capture_overlay::ConfirmCapture, Some("DreamScreenshotCaptureOverlay")),
+                KeyBinding::new("ctrl-c", capture_overlay::CopyCapture, Some("DreamScreenshotCaptureOverlay")),
+                KeyBinding::new("ctrl-s", capture_overlay::SaveCapture, Some("DreamScreenshotCaptureOverlay")),
+                KeyBinding::new("ctrl-t", capture_overlay::PinCapture, Some("DreamScreenshotCaptureOverlay")),
+                KeyBinding::new("ctrl-a", capture_overlay::SelectAllCapture, Some("DreamScreenshotCaptureOverlay")),
             ]);
 
             cx.open_window(WindowOptions::default(), |window, cx| {
