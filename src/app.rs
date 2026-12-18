@@ -1558,13 +1558,33 @@ impl DreamScreenshotApp {
             .as_ref()
             .ok_or_else(|| anyhow::anyhow!("请先截图或导入图片"))?;
 
+        // Flatten vector annotations before cropping so the exported selection
+        // keeps the same source-image coordinate system as the editor canvas.
+        let output = if self.annotations.is_empty() {
+            document.clone()
+        } else {
+            let mut image = document.image().to_rgba8();
+            crate::annotation_render::draw_annotations(&mut image, &self.annotations);
+            ImageDocument::from_capture(
+                image::DynamicImage::ImageRgba8(image),
+                "Annotated image",
+            )?
+        };
+
         match self.selection {
-            Some(selection) => document.crop(selection),
-            None => Ok(document.clone()),
+            Some(selection) => output.crop(selection),
+            None => Ok(output),
         }
     }
 
+    fn has_unflattened_text_annotations(&self) -> bool {
+        self.annotations.iter().any(|annotation| {
+            matches!(&annotation.kind, AnnotationKind::Text { .. })
+        })
+    }
+
     fn copy_current_image(&mut self, cx: &mut Context<Self>) {
+        let text_annotations_pending = self.has_unflattened_text_annotations();
         let result = self
             .output_document()
             .and_then(|document| {
@@ -1573,7 +1593,14 @@ impl DreamScreenshotApp {
             });
 
         self.status = match result {
-            Ok((width, height)) => format!("已复制图像到系统剪贴板 · {width} × {height} px"),
+            Ok((width, height)) => format!(
+                "已复制图像到系统剪贴板 · {width} × {height} px{}",
+                if text_annotations_pending {
+                    "（文字标注尚未合成到图片）"
+                } else {
+                    ""
+                }
+            ),
             Err(error) => format!("复制图像失败：{error:#}"),
         };
         cx.notify();
@@ -1589,6 +1616,7 @@ impl DreamScreenshotApp {
             }
         };
 
+        let text_annotations_pending = self.has_unflattened_text_annotations();
         let directory = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
         let receiver = cx.prompt_for_new_path(&directory, Some("Screenshot.png"));
         self.status = "请选择 PNG 保存位置…".into();
@@ -1608,7 +1636,15 @@ impl DreamScreenshotApp {
                         document.save_png(&path).map(|()| path)
                     })
                     .await
-                    .map(|path| format!("PNG 已保存：{}", path.display()))
+                    .map(|path| format!(
+                        "PNG 已保存：{}{}",
+                        path.display(),
+                        if text_annotations_pending {
+                            "（文字标注尚未合成到图片）"
+                        } else {
+                            ""
+                        }
+                    ))
                 }
                 Ok(Ok(None)) => return,
                 Ok(Err(error)) => Err(error.into()),
@@ -1674,10 +1710,18 @@ impl DreamScreenshotApp {
     }
 
     fn pin_current_image(&mut self, cx: &mut Context<Self>) {
+        let text_annotations_pending = self.has_unflattened_text_annotations();
         match self.output_document() {
             Ok(document) => match pin_window::open(document, cx) {
                 Ok(()) => {
-                    self.status = "已创建置顶贴图窗口；可拖动标题栏移动、拖动边缘调整大小。".into();
+                    self.status = format!(
+                        "已创建置顶贴图窗口；可拖动移动、拖动边缘调整大小。{}",
+                        if text_annotations_pending {
+                            "文字标注尚未合成到贴图。"
+                        } else {
+                            ""
+                        }
+                    );
                 }
                 Err(error) => {
                     self.status = format!("创建置顶贴图失败：{error:#}");
