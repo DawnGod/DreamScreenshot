@@ -1,4 +1,4 @@
-use async_channel::{Receiver, Sender, unbounded};
+use async_channel::{Receiver, unbounded};
 use std::{
     sync::{
         Arc,

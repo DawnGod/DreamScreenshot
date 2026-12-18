@@ -6,14 +6,17 @@ The project is split into independently testable service modules.
 - **capture**: monitor enumeration and display capture. The UI refreshes the monitor list and stores only the current enumeration index; capture re-enumerates before use to reduce stale-index errors. Cropping is performed by the image-document layer so all image sources share identical validation and coordinate semantics.
 - **image_document**: owns decoded image data, source metadata, managed preview files, crop operations, and PNG encoding.
 - **selection**: maps GPUI viewport coordinates to source-image pixels. Persisted selection geometry never depends on UI layout units.
-- **ocr**: local Tesseract adapter. The UI runs OCR on the current selection or full image in a background task and displays recognized text. TSV preserves text, confidence and word bounding boxes; overlay rendering and language selection remain pending.
+- **ocr**: local Tesseract adapter. The UI runs OCR on the current selection or full image in a background task and displays recognized text. TSV preserves text, confidence and word bounding boxes; language selection and word overlays are connected to the editor.
 - **annotation**: serializable image-coordinate primitives for rectangles, arrows, text and freehand paths.
-- **clipboard**: OS clipboard adapter. The initial portable implementation reads text and images.
-- **storage**: SQLite schema and clipboard-history operations.
+- **clipboard**: OS clipboard adapter. It reads text and bitmap content, writes both back to the system clipboard, and exposes clipboard content for pinning.
+- **clipboard_watcher**: long-lived worker that polls the clipboard, deduplicates content in SQLite, applies an unpinned retention limit, and sends UI refresh events.
+- **storage**: per-user SQLite database, content deduplication, lightweight recent-item queries, on-demand blob loading, pinning and deletion.
 
-## Clipboard formats
+## Clipboard history
 
-The database stores a kind, MIME type, text payload and binary payload separately. This leaves room for HTML, RTF, file URL lists and other native clipboard flavors. The current arboard adapter does not expose every OS clipboard format, so those require platform-specific adapters.
+The watcher runs on a dedicated worker thread so clipboard access and SQLite writes do not block the GPUI event loop. Text and image payloads are stored in separate columns; image blobs are omitted from list queries and loaded only when the user copies or pins an item. Duplicate payloads are suppressed by a content hash. The watcher keeps at most 100 unpinned records; pinned records are exempt from automatic pruning.
+
+The database is stored under the current user's application-data directory and is never synchronized over the network. The current adapter supports plain text and bitmap data. HTML, RTF, file URL lists, rich text, and Windows-specific native clipboard formats still require platform-specific adapters. Automatic sensitive-content filtering and per-app exclusions are not implemented yet.
 
 ## OCR
 
@@ -33,8 +36,8 @@ Test macOS screen-recording permissions, Linux Wayland portal behavior, Windows 
 
 ## Milestones
 
-1. **Capture and image selection** — monitor capture and selection UI, image import, image-document lifecycle, coordinate mapping, drag selection, and crop workflow. Windows/Linux CI passes; real multi-monitor and DPI behavior still needs manual verification.
-2. **OCR and annotations** — initial selection/full-image OCR action and text output are connected. Next: render OCR word boxes and annotation primitives in a GPUI canvas, add language selection, editing, and richer selection-to-OCR flow.
-3. **Clipboard service** — add background polling, shutdown lifecycle, robust content hashing, and native HTML/RTF/file-list adapters.
-4. **Storage hardening** — add SQLite migrations, FTS5 search, retention settings, and sensitive-content filters.
-5. **Release readiness** — verify macOS permissions and behavior, DPI scaling, packaging, and install/update paths.
+1. **Capture and image selection** — monitor enumeration, image import/capture, source-pixel selection, crop, window snapping, and the F1 overlay are connected. The F1 workflow currently captures the primary display only; multi-monitor capture-overlay support and real mixed-DPI verification remain.
+2. **OCR and annotations** — selection/full-image OCR, Tesseract language discovery, word-box overlays, and rectangle/arrow/freehand/text annotation editing are connected. Ellipse, marker, mosaic, blur, eraser, and persistent annotation projects remain.
+3. **Clipboard and pins** — F3 supports image and plain-text pins, with zoom, opacity, rotation, and flips; a SQLite-backed text/image history tab is connected. HTML/RTF/file lists, click-through, pin groups, and automatic restore remain.
+4. **Storage hardening** — migrations, FTS5 search, configurable retention, sensitive-content exclusions, and database backup/restore remain.
+5. **Release readiness** — verify multi-monitor and mixed-DPI behavior on real Windows hardware, install/update paths, and application signing.
