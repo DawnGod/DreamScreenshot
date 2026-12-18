@@ -24,7 +24,6 @@ pub(crate) fn utf8_to_utf16_offset(text: &str, byte_offset: usize) -> usize {
     text[..boundary].encode_utf16().count()
 }
 
-
 #[cfg(test)]
 mod tests {
     use super::*;
