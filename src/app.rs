@@ -438,14 +438,14 @@ impl DreamScreenshotApp {
         let image_width = document.base_image().width() as f32;
         let image_height = document.base_image().height() as f32;
         let window_size = window.viewport_size();
-        let panel_width = window_size.width.0 - PAGE_PADDING * 2.0;
-        let panel_height = window_size.height.0 - PREVIEW_TOP - PREVIEW_BOTTOM;
+        let panel_width = window_size.width.as_f32() - PAGE_PADDING * 2.0;
+        let panel_height = window_size.height.as_f32() - PREVIEW_TOP - PREVIEW_BOTTOM;
         if panel_width <= 0.0 || panel_height <= 0.0 {
             return None;
         }
 
-        let mut local_x = position.x.0 - PAGE_PADDING;
-        let mut local_y = position.y.0 - PREVIEW_TOP;
+        let mut local_x = position.x.as_f32() - PAGE_PADDING;
+        let mut local_y = position.y.as_f32() - PREVIEW_TOP;
         if clamp_to_image {
             local_x = local_x.clamp(0.0, panel_width);
             local_y = local_y.clamp(0.0, panel_height);
@@ -599,8 +599,8 @@ impl Render for DreamScreenshotApp {
         let selection_overlay: Option<AnyElement> =
             self.drag_start.zip(self.drag_end).and_then(|(start, end)| {
                 let document = self.document.as_ref()?;
-                let panel_width = window.viewport_size().width.0 - PAGE_PADDING * 2.0;
-                let panel_height = window.viewport_size().height.0 - PREVIEW_TOP - PREVIEW_BOTTOM;
+                let panel_width = window.viewport_size().width.as_f32() - PAGE_PADDING * 2.0;
+                let panel_height = window.viewport_size().height.as_f32() - PREVIEW_TOP - PREVIEW_BOTTOM;
                 let image_width = document.base_image().width() as f32;
                 let image_height = document.base_image().height() as f32;
                 let scale = (panel_width / image_width).min(panel_height / image_height);
