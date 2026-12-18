@@ -187,6 +187,7 @@ pub fn encode_png(image: &DynamicImage) -> Result<Vec<u8>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use image::GenericImageView;
 
     fn frame(id: u32, x: i32, y: i32, color: [u8; 4]) -> MonitorFrame {
         let image = RgbaImage::from_pixel(2, 2, Rgba(color));
