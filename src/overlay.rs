@@ -11,14 +11,18 @@ mod windows {
     use anyhow::{Context, bail};
     use gpui::Window;
     use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+    use std::sync::atomic::{AtomicBool, AtomicIsize, Ordering};
     use windows_sys::Win32::{
-        Foundation::{GetLastError, SetLastError},
+        Foundation::{GetLastError, IsWindow, SetLastError},
         UI::WindowsAndMessaging::{
             GetWindowLongPtrW, SetWindowLongPtrW, SetWindowPos, GWL_EXSTYLE, HWND_NOTOPMOST,
             HWND_TOPMOST, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, WS_EX_LAYERED,
             WS_EX_TRANSPARENT,
         },
     };
+
+    static PINNED_HWND: AtomicIsize = AtomicIsize::new(0);
+    static CLICK_THROUGH: AtomicBool = AtomicBool::new(false);
 
     fn hwnd(window: &Window) -> anyhow::Result<windows_sys::Win32::Foundation::HWND> {
         let handle = window.window_handle().context("getting native GPUI window handle")?;
@@ -28,55 +32,79 @@ mod windows {
         }
     }
 
-    fn update_extended_style(
-        window: &Window,
-        update: impl FnOnce(isize) -> isize,
+    fn apply_mouse_passthrough(
+        hwnd: windows_sys::Win32::Foundation::HWND,
+        enabled: bool,
     ) -> anyhow::Result<()> {
-        let hwnd = hwnd(window)?;
         unsafe {
+            if IsWindow(hwnd) == 0 {
+                bail!("the pinned window no longer exists");
+            }
+
             let current = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
-            let updated = update(current);
-            if current == updated {
-                return Ok(());
-            }
+            let updated = if enabled {
+                current | WS_EX_TRANSPARENT as isize | WS_EX_LAYERED as isize
+            } else {
+                // Keep WS_EX_LAYERED: the window may use per-pixel alpha.
+                current & !(WS_EX_TRANSPARENT as isize)
+            };
 
-            // SetWindowLongPtrW returning zero is ambiguous unless last-error
-            // was cleared before the call.
-            SetLastError(0);
-            let previous = SetWindowLongPtrW(hwnd, GWL_EXSTYLE, updated);
-            if previous == 0 {
-                let error = GetLastError();
-                if error != 0 {
-                    bail!("SetWindowLongPtrW failed with Windows error {error}");
+            if current != updated {
+                // A zero return from SetWindowLongPtrW is only an error if
+                // GetLastError is non-zero after clearing it first.
+                SetLastError(0);
+                let previous = SetWindowLongPtrW(hwnd, GWL_EXSTYLE, updated);
+                if previous == 0 {
+                    let error = GetLastError();
+                    if error != 0 {
+                        bail!("SetWindowLongPtrW failed with Windows error {error}");
+                    }
                 }
-            }
 
-            if SetWindowPos(
-                hwnd,
-                core::ptr::null_mut(),
-                0,
-                0,
-                0,
-                0,
-                SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
-            ) == 0
-            {
-                let error = GetLastError();
-                bail!("SetWindowPos failed while applying overlay style (Windows error {error})");
+                if SetWindowPos(
+                    hwnd,
+                    core::ptr::null_mut(),
+                    0,
+                    0,
+                    0,
+                    0,
+                    SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
+                ) == 0
+                {
+                    let error = GetLastError();
+                    bail!("SetWindowPos failed while applying overlay style (Windows error {error})");
+                }
             }
         }
         Ok(())
     }
 
+    pub(super) fn register_pinned_window(window: &Window) -> anyhow::Result<()> {
+        let handle = hwnd(window)?;
+        PINNED_HWND.store(handle as isize, Ordering::Release);
+        CLICK_THROUGH.store(false, Ordering::Release);
+        Ok(())
+    }
+
     pub(super) fn set_mouse_passthrough(window: &Window, enabled: bool) -> anyhow::Result<()> {
-        update_extended_style(window, |style| {
-            if enabled {
-                style | WS_EX_TRANSPARENT as isize | WS_EX_LAYERED as isize
-            } else {
-                // Keep WS_EX_LAYERED: the window may use per-pixel alpha.
-                style & !(WS_EX_TRANSPARENT as isize)
-            }
-        })
+        let handle = hwnd(window)?;
+        apply_mouse_passthrough(handle, enabled)?;
+        if PINNED_HWND.load(Ordering::Acquire) == handle as isize {
+            CLICK_THROUGH.store(enabled, Ordering::Release);
+        }
+        Ok(())
+    }
+
+    pub(super) fn toggle_registered_mouse_passthrough() -> anyhow::Result<()> {
+        let raw = PINNED_HWND.load(Ordering::Acquire);
+        if raw == 0 {
+            bail!("no pinned image window is available");
+        }
+
+        let enabled = !CLICK_THROUGH.load(Ordering::Acquire);
+        apply_mouse_passthrough(raw as _, enabled)?;
+        CLICK_THROUGH.store(enabled, Ordering::Release);
+        Ok(())
     }
 
     pub(super) fn set_always_on_top(window: &Window, enabled: bool) -> anyhow::Result<()> {
@@ -102,12 +130,32 @@ mod windows {
 }
 
 #[cfg(target_os = "windows")]
+pub fn register_pinned_window(window: &Window) -> Result<()> {
+    windows::register_pinned_window(window)
+}
+
+#[cfg(not(target_os = "windows"))]
+pub fn register_pinned_window(_window: &Window) -> Result<()> {
+    anyhow::bail!("native pinned windows are currently implemented only for Windows")
+}
+
+#[cfg(target_os = "windows")]
 pub fn set_mouse_passthrough(window: &Window, enabled: bool) -> Result<()> {
     windows::set_mouse_passthrough(window, enabled)
 }
 
 #[cfg(not(target_os = "windows"))]
 pub fn set_mouse_passthrough(_window: &Window, _enabled: bool) -> Result<()> {
+    anyhow::bail!("mouse pass-through is currently implemented only for Windows")
+}
+
+#[cfg(target_os = "windows")]
+pub fn toggle_registered_mouse_passthrough() -> Result<()> {
+    windows::toggle_registered_mouse_passthrough()
+}
+
+#[cfg(not(target_os = "windows"))]
+pub fn toggle_registered_mouse_passthrough() -> Result<()> {
     anyhow::bail!("mouse pass-through is currently implemented only for Windows")
 }
 
