@@ -7,6 +7,7 @@ description = "Screenshot, OCR, annotation and local clipboard history"
 
 [dependencies]
 anyhow = "1"
+async-channel = "2"
 arboard = "3.6"
 chrono = { version = "0.4", features = ["serde"] }
 dirs = "6"
@@ -24,5 +25,6 @@ xcap = "0.7"
 [target.'cfg(target_os = "windows")'.dependencies]
 windows-sys = { version = "0.59", features = [
     "Win32_Foundation",
+    "Win32_UI_Input_KeyboardAndMouse",
     "Win32_UI_WindowsAndMessaging",
 ] }
