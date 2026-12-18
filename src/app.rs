@@ -2395,9 +2395,11 @@ impl Render for DreamScreenshotApp {
             )
             .child(
                 div()
+                    .id("main-content-scroll")
                     .flex_1()
                     .p(px(24.))
                     .gap(px(16.))
+                    .overflow_y_scroll()
                     .child(
                         div()
                             .text_size(px(24.))
