@@ -10,7 +10,7 @@ on:
   workflow_dispatch:
 
 concurrency:
-  group: windows-validation-${{ github.ref }}
+  group: windows-validation-v2-${{ github.ref }}
   cancel-in-progress: true
 
 permissions:
