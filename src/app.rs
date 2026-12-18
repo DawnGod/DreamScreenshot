@@ -4,7 +4,7 @@ use std::path::PathBuf;
 use uuid::Uuid;
 
 use crate::{
-    annotation::{Annotation, AnnotationKind, Point},
+    annotation::{Annotation, AnnotationKind, Point as AnnotationPoint},
     capture,
     document::ImageDocument,
     hotkey::{self, GlobalHotkey},
@@ -195,7 +195,7 @@ impl DreamScreenshotApp {
         document.add_annotation(Annotation::new(
             AnnotationKind::Freehand {
                 points: vec![
-                    Point { x: width * 0.12, y: height * 0.72 },
+                    AnnotationPoint { x: width * 0.12, y: height * 0.72 },
                     Point { x: width * 0.20, y: height * 0.62 },
                     Point { x: width * 0.28, y: height * 0.69 },
                     Point { x: width * 0.36, y: height * 0.54 },
@@ -324,7 +324,7 @@ impl DreamScreenshotApp {
         cx.notify();
     }
 
-    fn pointer_to_image(&self, position: Point<Pixels>, window: &Window) -> Option<(f32, f32)> {
+    fn pointer_to_image(&self, position: gpui::Point<Pixels>, window: &Window) -> Option<(f32, f32)> {
         let document = self.document.as_ref()?;
         let image_width = document.base_image().width() as f32;
         let image_height = document.base_image().height() as f32;
