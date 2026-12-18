@@ -9,7 +9,7 @@ use crate::{
     capture,
     document::ImageDocument,
     hotkey::{self, GlobalHotkey},
-    overlay,
+    overlay, selector,
     text_range::{utf8_to_utf16_offset, utf16_to_utf8_offset},
 };
 
@@ -40,6 +40,7 @@ pub struct DreamScreenshotApp {
     document: Option<ImageDocument>,
     preview_path: Option<PathBuf>,
     status: String,
+    capture_in_progress: bool,
     active_tool: EditorTool,
     drag_start: Option<(f32, f32)>,
     drag_end: Option<(f32, f32)>,
@@ -88,7 +89,8 @@ impl DreamScreenshotApp {
         Self {
             document: None,
             preview_path: None,
-            status: "F1 截图 · 拖动选区裁剪 · Ctrl+C 复制 · F3 贴图 · F4 鼠标穿透".into(),
+            status: "F1 全屏截图选区 · Ctrl+C 复制 · F3 贴图 · F4 鼠标穿透".into(),
+            capture_in_progress: false,
             active_tool: EditorTool::None,
             drag_start: None,
             drag_end: None,
@@ -153,11 +155,22 @@ impl DreamScreenshotApp {
         }
     }
 
-    /// Hide the editor before the capture so its own window is not included
-    /// in the screenshot. Restore and activate it after XCap has finished.
+    /// Hide the editor, capture the virtual desktop, and enter a native
+    /// full-screen region selector. The editor is restored after selection or
+    /// cancellation, rather than asking the user to crop inside the preview.
     fn begin_capture(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let _ = overlay::set_main_window_visible(false);
-        self.status = "正在捕获所有显示器…".into();
+        if self.capture_in_progress {
+            return;
+        }
+
+        if let Err(error) = overlay::set_main_window_visible(false) {
+            self.status = format!("无法隐藏主窗口，已取消截图：{error:#}");
+            cx.notify();
+            return;
+        }
+
+        self.capture_in_progress = true;
+        self.status = "正在捕获桌面…".into();
         cx.notify();
 
         cx.spawn_in(window, async move |this, cx| {
@@ -166,28 +179,74 @@ impl DreamScreenshotApp {
                 .await;
 
             let _ = this.update_in(cx, |view, window, cx| {
-                view.capture_desktop(cx);
-                let _ = overlay::set_main_window_visible(true);
-                cx.activate(true);
+                view.capture_desktop(window, cx);
             });
         })
         .detach();
     }
 
-    fn capture_desktop(&mut self, cx: &mut Context<Self>) {
-        match capture::capture_virtual_desktop()
-            .and_then(|desktop| ImageDocument::new(desktop.image))
-        {
-            Ok(document) => {
-                self.set_document(document);
-                // F1 enters crop mode directly. The first drag after capture
-                // selects the screenshot region, matching the familiar snip flow.
-                self.active_tool = EditorTool::Crop;
-                self.status = "截图完成。直接在预览图上拖动选择区域；也可以切换到标注工具。".into();
+    fn capture_desktop(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let desktop = match capture::capture_virtual_desktop() {
+            Ok(desktop) => desktop,
+            Err(error) => {
+                let _ = overlay::set_main_window_visible(true);
+                cx.activate(true);
+                self.capture_in_progress = false;
+                self.status = format!("截图失败：{error:#}");
+                cx.notify();
+                return;
             }
-            Err(error) => self.status = format!("截图失败：{error:#}"),
-        }
+        };
+
+        let origin_x = desktop.origin_x;
+        let origin_y = desktop.origin_y;
+        let selection = match selector::start_region_selection(desktop.image, origin_x, origin_y) {
+            Ok(selection) => selection,
+            Err(error) => {
+                let _ = overlay::set_main_window_visible(true);
+                cx.activate(true);
+                self.capture_in_progress = false;
+                self.status = format!("无法启动全屏选区：{error:#}");
+                cx.notify();
+                return;
+            }
+        };
+
+        self.status = "请在桌面上按住鼠标左键拖动选区，松开完成；按 Esc 取消。".into();
         cx.notify();
+
+        cx.spawn_in(window, async move |this, cx| {
+            let selected = match selection.recv().await {
+                Ok(result) => result,
+                Err(_) => Err(anyhow::anyhow!("全屏选区窗口意外退出")),
+            };
+
+            let _ = this.update_in(cx, |view, _window, cx| {
+                let _ = overlay::set_main_window_visible(true);
+                cx.activate(true);
+                view.capture_in_progress = false;
+
+                match selected {
+                    Ok(Some(image)) => match ImageDocument::new(image) {
+                        Ok(document) => {
+                            view.set_document(document);
+                            view.status = "已完成全屏选区。可继续添加标注、复制、保存或贴图。".into();
+                        }
+                        Err(error) => {
+                            view.status = format!("处理选区图像失败：{error:#}");
+                        }
+                    },
+                    Ok(None) => {
+                        view.status = "已取消本次截图，原有图片未更改。".into();
+                    }
+                    Err(error) => {
+                        view.status = format!("全屏选区失败：{error:#}");
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
     }
 
     fn set_document(&mut self, document: ImageDocument) {
