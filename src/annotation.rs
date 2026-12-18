@@ -43,7 +43,7 @@ impl Annotation {
 /// are fallbacks. Call `render_annotations_with_font` to provide an explicit
 /// font when deterministic typography is required.
 pub fn render_annotations(image: &DynamicImage, annotations: &[Annotation]) -> Result<DynamicImage> {
-    let needs_font = annotations.iter().any(|a| matches!(a.kind, AnnotationKind::Text { .. }));
+    let needs_font = annotations.iter().any(|a| matches!(&a.kind, AnnotationKind::Text { .. }));
     let font = if needs_font { Some(load_system_font()?) } else { None };
     render_annotations_with_font(image, annotations, font.as_ref())
 }
@@ -88,6 +88,7 @@ pub fn render_annotations_with_font(
 /// Parse #RGB, #RRGGBB, or #RRGGBBAA.
 pub fn parse_color(value: &str) -> Result<Rgba<u8>> {
     let hex = value.strip_prefix('#').unwrap_or(value);
+    if !hex.is_ascii() { bail!("hex colors must contain ASCII digits"); }
     let (r, g, b, a) = match hex.len() {
         3 => {
             let mut c = hex.chars();
@@ -325,7 +326,7 @@ fn system_font_candidates() -> Vec<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use image::{GenericImage, Rgba};
+    use image::Rgba;
 
     #[test]
     fn parses_short_and_long_hex_colors() {
