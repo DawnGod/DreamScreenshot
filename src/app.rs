@@ -37,6 +37,8 @@ pub struct DreamScreenshotApp {
     drag_end: Option<(f32, f32)>,
     freehand_points: Vec<AnnotationPoint>,
     annotation_text: String,
+    text_selection: std::ops::Range<usize>,
+    marked_text_range: Option<std::ops::Range<usize>>,
     text_focus: FocusHandle,
 }
 
@@ -80,6 +82,8 @@ impl DreamScreenshotApp {
             drag_end: None,
             freehand_points: Vec::new(),
             annotation_text: "标注文字".into(),
+            text_selection: "标注文字".len().."标注文字".len(),
+            marked_text_range: None,
             text_focus: cx.focus_handle(),
         }
     }
@@ -595,6 +599,8 @@ impl Render for DreamScreenshotApp {
         let preview = self.preview_path.clone();
         let has_image = self.document.is_some();
         let active_tool = self.active_tool;
+        let input_entity = cx.entity();
+        let input_focus = self.text_focus.clone();
 
         let selection_overlay: Option<AnyElement> =
             self.drag_start.zip(self.drag_end).and_then(|(start, end)| {
@@ -784,7 +790,7 @@ impl Render for DreamScreenshotApp {
             .child(
                 div()
                     .id("annotation-text-input")
-                    .key_context("AnnotationText")
+                    .relative()
                     .track_focus(&self.text_focus)
                     .w_full()
                     .h(px(36.0))
@@ -801,33 +807,29 @@ impl Render for DreamScreenshotApp {
                     } else {
                         self.annotation_text.clone()
                     })
+                    .child(
+                        canvas(
+                            |_, _, _| {},
+                            move |bounds, _, window, cx| {
+                                window.handle_input(
+                                    &input_focus,
+                                    ElementInputHandler::new(bounds, input_entity.clone()),
+                                    cx,
+                                );
+                            },
+                        )
+                        .absolute()
+                        .top(px(0.0))
+                        .left(px(0.0))
+                        .w_full()
+                        .h_full(),
+                    )
                     .on_mouse_down(
                         MouseButton::Left,
                         cx.listener(|this, _, window, cx| {
                             window.focus(&this.text_focus, cx);
                         }),
-                    )
-                    .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
-                        if !this.text_focus.is_focused(window) {
-                            return;
-                        }
-                        match event.keystroke.key.as_str() {
-                            "backspace" => {
-                                this.annotation_text.pop();
-                            }
-                            "enter" => {
-                                this.annotation_text.push('\n');
-                            }
-                            _ => {
-                                if !event.keystroke.modifiers.control {
-                                    if let Some(text) = &event.keystroke.key_char {
-                                        this.annotation_text.push_str(text);
-                                    }
-                                }
-                            }
-                        }
-                        cx.notify();
-                    })),
+                    ),
             )
             .child(
                 div()
@@ -837,6 +839,180 @@ impl Render for DreamScreenshotApp {
                     .child(self.status.clone()),
             )
             .child(preview_area)
+    }
+}
+
+
+fn utf16_to_utf8_offset(text: &str, offset: usize) -> usize {
+    let mut units = 0usize;
+    for (byte_index, ch) in text.char_indices() {
+        if units >= offset {
+            return byte_index;
+        }
+        let next = units + ch.len_utf16();
+        if offset < next {
+            return byte_index + ch.len_utf8();
+        }
+        units = next;
+    }
+    text.len()
+}
+
+fn utf8_to_utf16_offset(text: &str, byte_offset: usize) -> usize {
+    let boundary = byte_offset.min(text.len());
+    let boundary = (0..=boundary)
+        .rev()
+        .find(|index| text.is_char_boundary(*index))
+        .unwrap_or(0);
+    text[..boundary].encode_utf16().count()
+}
+
+impl EntityInputHandler for DreamScreenshotApp {
+    fn text_for_range(
+        &mut self,
+        range: std::ops::Range<usize>,
+        adjusted_range: &mut Option<std::ops::Range<usize>>,
+        _window: &mut Window,
+        _cx: &mut Context<Self>,
+    ) -> Option<String> {
+        let start = utf16_to_utf8_offset(&self.annotation_text, range.start);
+        let end = utf16_to_utf8_offset(&self.annotation_text, range.end);
+        let actual = start..end;
+        *adjusted_range = Some(
+            utf8_to_utf16_offset(&self.annotation_text, actual.start)
+                ..utf8_to_utf16_offset(&self.annotation_text, actual.end),
+        );
+        Some(self.annotation_text[actual].to_owned())
+    }
+
+    fn selected_text_range(
+        &mut self,
+        _ignore_disabled_input: bool,
+        _window: &mut Window,
+        _cx: &mut Context<Self>,
+    ) -> Option<UTF16Selection> {
+        Some(UTF16Selection {
+            range: utf8_to_utf16_offset(&self.annotation_text, self.text_selection.start)
+                ..utf8_to_utf16_offset(&self.annotation_text, self.text_selection.end),
+            reversed: false,
+        })
+    }
+
+    fn marked_text_range(
+        &self,
+        _window: &mut Window,
+        _cx: &mut Context<Self>,
+    ) -> Option<std::ops::Range<usize>> {
+        self.marked_text_range.as_ref().map(|range| {
+            utf8_to_utf16_offset(&self.annotation_text, range.start)
+                ..utf8_to_utf16_offset(&self.annotation_text, range.end)
+        })
+    }
+
+    fn unmark_text(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.marked_text_range.take().is_some() {
+            window.notify_text_input_changed(&self.text_focus);
+            cx.notify();
+        }
+    }
+
+    fn replace_text_in_range(
+        &mut self,
+        range: Option<std::ops::Range<usize>>,
+        text: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let target = range
+            .map(|range| {
+                utf16_to_utf8_offset(&self.annotation_text, range.start)
+                    ..utf16_to_utf8_offset(&self.annotation_text, range.end)
+            })
+            .or_else(|| self.marked_text_range.take())
+            .unwrap_or_else(|| self.text_selection.clone());
+        self.annotation_text.replace_range(target.clone(), text);
+        let caret = target.start + text.len();
+        self.text_selection = caret..caret;
+        self.marked_text_range = None;
+        window.notify_text_input_changed(&self.text_focus);
+        window.notify_text_selection_changed(&self.text_focus);
+        cx.notify();
+    }
+
+    fn replace_and_mark_text_in_range(
+        &mut self,
+        range: Option<std::ops::Range<usize>>,
+        new_text: &str,
+        new_selected_range: Option<std::ops::Range<usize>>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let target = range
+            .map(|range| {
+                utf16_to_utf8_offset(&self.annotation_text, range.start)
+                    ..utf16_to_utf8_offset(&self.annotation_text, range.end)
+            })
+            .or_else(|| self.marked_text_range.take())
+            .unwrap_or_else(|| self.text_selection.clone());
+        let insertion_start = target.start;
+        self.annotation_text.replace_range(target, new_text);
+        let insertion_end = insertion_start + new_text.len();
+        self.marked_text_range = (!new_text.is_empty()).then_some(insertion_start..insertion_end);
+
+        self.text_selection = if let Some(selected) = new_selected_range {
+            let start = utf16_to_utf8_offset(new_text, selected.start.min(new_text.encode_utf16().count()));
+            let end = utf16_to_utf8_offset(new_text, selected.end.min(new_text.encode_utf16().count()));
+            insertion_start + start..insertion_start + end
+        } else {
+            insertion_end..insertion_end
+        };
+
+        window.notify_text_input_changed(&self.text_focus);
+        window.notify_text_selection_changed(&self.text_focus);
+        cx.notify();
+    }
+
+    fn bounds_for_range(
+        &mut self,
+        _range_utf16: std::ops::Range<usize>,
+        element_bounds: Bounds<Pixels>,
+        _window: &mut Window,
+        _cx: &mut Context<Self>,
+    ) -> Option<Bounds<Pixels>> {
+        // Keep the IME candidate/marked-text UI anchored to the input field.
+        Some(element_bounds)
+    }
+
+    fn character_index_for_point(
+        &mut self,
+        _point: gpui::Point<Pixels>,
+        _window: &mut Window,
+        _cx: &mut Context<Self>,
+    ) -> Option<usize> {
+        Some(utf8_to_utf16_offset(
+            &self.annotation_text,
+            self.text_selection.end,
+        ))
+    }
+
+    fn set_selected_text_range(
+        &mut self,
+        range_utf16: std::ops::Range<usize>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.text_selection = utf16_to_utf8_offset(&self.annotation_text, range_utf16.start)
+            ..utf16_to_utf8_offset(&self.annotation_text, range_utf16.end);
+        window.notify_text_selection_changed(&self.text_focus);
+        cx.notify();
+    }
+
+    fn text_length_utf16(
+        &mut self,
+        _window: &mut Window,
+        _cx: &mut Context<Self>,
+    ) -> Option<usize> {
+        Some(self.annotation_text.encode_utf16().count())
     }
 }
 
