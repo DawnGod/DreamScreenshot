@@ -44,4 +44,3 @@ mod tests {
         assert_eq!(utf16_to_utf8_offset(text, 4), 8);
     }
 }
-
