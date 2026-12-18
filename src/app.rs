@@ -1058,7 +1058,7 @@ impl DreamScreenshotApp {
         };
 
         match self.annotation_tool {
-            AnnotationTool::Rectangle | AnnotationTool::Arrow | AnnotationTool::Freehand => {
+            AnnotationTool::Rectangle | AnnotationTool::Ellipse | AnnotationTool::Arrow | AnnotationTool::Freehand => {
                 self.annotation_start = Some(image_point);
                 self.annotation_current = Some(image_point);
                 self.annotation_freehand_points.clear();
