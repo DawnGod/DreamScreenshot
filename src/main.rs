@@ -133,6 +133,10 @@ fn main() {
                 KeyBinding::new("ctrl-a", capture_overlay::SelectAllCapture, Some("DreamScreenshotCaptureOverlay")),
                 KeyBinding::new("ctrl-z", capture_overlay::UndoCapture, Some("DreamScreenshotCaptureOverlay")),
                 KeyBinding::new("escape", pin_window::ClosePinnedImage, Some("DreamScreenshotPinnedImage")),
+                KeyBinding::new("1", pin_window::RotatePinnedClockwise, Some("DreamScreenshotPinnedImage")),
+                KeyBinding::new("2", pin_window::RotatePinnedCounterClockwise, Some("DreamScreenshotPinnedImage")),
+                KeyBinding::new("3", pin_window::FlipPinnedHorizontal, Some("DreamScreenshotPinnedImage")),
+                KeyBinding::new("4", pin_window::FlipPinnedVertical, Some("DreamScreenshotPinnedImage")),
             ]);
 
             cx.open_window(WindowOptions::default(), |window, cx| {

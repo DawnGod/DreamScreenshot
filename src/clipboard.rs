@@ -95,6 +95,39 @@ fn decode_clipboard_image(data: arboard::ImageData<'_>) -> Result<DynamicImage> 
     Ok(DynamicImage::ImageRgba8(image))
 }
 
+/// Reads the richest useful content for the F3 pin workflow.
+/// Images take precedence over text because many applications publish both.
+pub fn read_for_pinning() -> Result<Option<ClipboardPayload>> {
+    let mut clipboard = Clipboard::new().context("opening system clipboard")?;
+
+    if let Ok(data) = clipboard.get_image() {
+        let image = decode_clipboard_image(data)?;
+        let width = image.width();
+        let height = image.height();
+        let mut png = Cursor::new(Vec::new());
+        image
+            .write_to(&mut png, ImageFormat::Png)
+            .context("encoding clipboard image as PNG")?;
+        return Ok(Some(ClipboardPayload::Image {
+            png: png.into_inner(),
+            width,
+            height,
+        }));
+    }
+
+    if let Ok(text) = clipboard.get_text() {
+        if !text.trim().is_empty() {
+            anyhow::ensure!(
+                text.len() <= 4 * 1024 * 1024,
+                "clipboard text is larger than the 4 MiB pin limit"
+            );
+            return Ok(Some(ClipboardPayload::Text { text }));
+        }
+    }
+
+    Ok(None)
+}
+
 /// Writes plain text to the system clipboard.
 pub fn write_text(text: &str) -> Result<()> {
     let mut clipboard = Clipboard::new().context("opening system clipboard")?;

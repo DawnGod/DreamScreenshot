@@ -92,6 +92,18 @@ impl ImageDocument {
         })
     }
 
+    /// Creates a new image document derived from an existing document.
+    /// Used by non-destructive operations such as rotating pinned images.
+    pub fn from_derived(image: DynamicImage, parent_id: Uuid) -> Result<Self> {
+        let preview_file = write_preview(&image)?;
+        Ok(Self {
+            id: Uuid::new_v4(),
+            origin: ImageOrigin::Derived { parent_id },
+            image: Arc::new(image),
+            preview_file: Some(Arc::new(preview_file)),
+        })
+    }
+
     fn new(image: DynamicImage, origin: ImageOrigin) -> Self {
         Self {
             id: Uuid::new_v4(),
