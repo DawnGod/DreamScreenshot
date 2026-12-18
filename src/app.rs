@@ -156,31 +156,31 @@ impl DreamScreenshotApp {
     }
 
     fn add_text(&mut self, cx: &mut Context<Self>) {
+        let annotation_text = self.annotation_text.trim().to_owned();
+        if annotation_text.is_empty() {
+            self.status = "请先输入标注文字。".into();
+            cx.notify();
+            return;
+        }
         let Some(document) = &mut self.document else {
             self.status = "请先按 F1 截图。".into();
             cx.notify();
             return;
         };
-        if self.annotation_text.trim().is_empty() {
-            self.status = "请先输入标注文字。".into();
-            cx.notify();
-            return;
-        }
         let width = document.base_image().width() as f32;
         let height = document.base_image().height() as f32;
-        let annotation_text = self.annotation_text.trim().to_owned();
         document.add_annotation(Annotation::new(
             AnnotationKind::Text {
                 x: width * 0.12,
                 y: height * 0.55,
-                text: annotation_text,
+                text: annotation_text.clone(),
                 font_size: (width.min(height) / 24.0).clamp(18.0, 64.0),
             },
             "#ff3b30",
             1.0,
         ));
         self.refresh_preview();
-        self.status = "已添加文字标注“标注文字”。文字内容可在 annotation 数据中修改。".into();
+        self.status = format!("已添加文字标注：{annotation_text}");
         cx.notify();
     }
 
@@ -552,7 +552,7 @@ impl Render for DreamScreenshotApp {
                             "backspace" => { this.annotation_text.pop(); }
                             "enter" => { this.annotation_text.push('\\n'); }
                             _ => {
-                                if !event.keystroke.modifiers.control && !event.keystroke.modifiers.platform {
+                                if !event.keystroke.modifiers.control {
                                     if let Some(text) = &event.keystroke.key_char {
                                         this.annotation_text.push_str(text);
                                     }
