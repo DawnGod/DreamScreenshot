@@ -1392,7 +1392,7 @@ fn image_to_ui_point(
     )
 }
 
-fn paint_annotations(
+pub(crate) fn paint_annotations(
     bounds: Bounds<Pixels>,
     viewport: Option<ImageViewport>,
     annotations: &[Annotation],
