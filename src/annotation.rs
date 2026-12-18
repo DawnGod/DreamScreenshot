@@ -1,6 +1,6 @@
 use anyhow::{Context, Result, bail};
 use fontdue::{Font, FontSettings};
-use image::{DynamicImage, GenericImageView, Rgba, RgbaImage};
+use image::{DynamicImage, Rgba, RgbaImage};
 use serde::{Deserialize, Serialize};
 use std::{fs, path::PathBuf};
 use uuid::Uuid;
