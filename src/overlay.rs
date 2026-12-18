@@ -8,14 +8,14 @@ use anyhow::Result;
 
 #[cfg(target_os = "windows")]
 mod windows {
-    use anyhow::{bail, Context};
+    use anyhow::{Context, bail};
     use std::sync::atomic::{AtomicBool, AtomicIsize, Ordering};
     use windows_sys::Win32::{
-        Foundation::{GetLastError, SetLastError, HWND},
+        Foundation::{GetLastError, HWND, SetLastError},
         UI::WindowsAndMessaging::{
-            FindWindowW, GetWindowLongPtrW, IsWindow, SetWindowLongPtrW, SetWindowPos,
-            ShowWindow, GWL_EXSTYLE, HWND_NOTOPMOST, HWND_TOPMOST, SW_HIDE, SW_SHOW,
-            SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, WS_EX_LAYERED, WS_EX_TRANSPARENT,
+            FindWindowW, GWL_EXSTYLE, GetWindowLongPtrW, HWND_NOTOPMOST, HWND_TOPMOST, IsWindow,
+            SW_HIDE, SW_SHOW, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SetWindowLongPtrW,
+            SetWindowPos, ShowWindow, WS_EX_LAYERED, WS_EX_TRANSPARENT,
         },
     };
 
@@ -104,7 +104,11 @@ mod windows {
     }
 
     fn apply_always_on_top(handle: HWND, enabled: bool) -> anyhow::Result<()> {
-        let insert_after = if enabled { HWND_TOPMOST } else { HWND_NOTOPMOST };
+        let insert_after = if enabled {
+            HWND_TOPMOST
+        } else {
+            HWND_NOTOPMOST
+        };
         unsafe {
             if SetWindowPos(
                 handle,
