@@ -40,7 +40,7 @@ pub struct DreamScreenshotApp {
 }
 
 impl DreamScreenshotApp {
-    pub fn new(cx: &mut Context<Self>) -> Self {
+    pub fn new(window: &Window, cx: &mut Context<Self>) -> Self {
         let (sender, receiver) = async_channel::unbounded();
         cx.bind_keys([KeyBinding::new(
             "ctrl-c",
@@ -52,7 +52,7 @@ impl DreamScreenshotApp {
             eprintln!("DreamScreenshot: unable to start global hotkeys: {error:#}");
         }
 
-        cx.spawn(async move |this, cx| {
+        cx.spawn_in(window, async move |this, cx| {
             while let Ok(hotkey) = receiver.recv().await {
                 if this
                     .update(cx, |view, window, cx| {
@@ -97,12 +97,12 @@ impl DreamScreenshotApp {
         self.status = "正在捕获所有显示器…".into();
         cx.notify();
 
-        cx.spawn(async move |this, cx| {
+        cx.spawn_in(window, async move |this, cx| {
             cx.background_executor()
                 .timer(Duration::from_millis(180))
                 .await;
 
-            let _ = this.update(cx, |view, window, cx| {
+            let _ = this.update_in(cx, |view, window, cx| {
                 view.capture_desktop(cx);
                 let _ = overlay::set_window_visible(window, true);
                 cx.activate(true);
