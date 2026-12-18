@@ -138,7 +138,7 @@ impl DreamScreenshotApp {
         cx: &mut Context<Self>,
     ) {
         if self.text_focus.is_focused(window) {
-            EntityInputHandler::replace_text_in_range(self, None, "\\n", window, cx);
+            EntityInputHandler::replace_text_in_range(self, None, "\n", window, cx);
         }
     }
 
