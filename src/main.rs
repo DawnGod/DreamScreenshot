@@ -2,7 +2,9 @@ mod app;
 mod annotation;
 mod capture;
 mod clipboard;
+mod document;
 mod ocr;
+mod overlay;
 mod storage;
 
 use gpui::*;
