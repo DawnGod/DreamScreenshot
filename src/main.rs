@@ -12,9 +12,19 @@ use gpui::*;
 
 fn main() {
     Application::new().run(|cx| {
-        cx.open_window(WindowOptions::default(), |_, cx| {
-            cx.new(|cx| app::DreamScreenshotApp::new(cx))
-        })
+        let bounds = WindowBounds::Windowed(Bounds::centered(
+            None,
+            size(px(1280.0), px(900.0)),
+            cx,
+        ));
+        cx.open_window(
+            WindowOptions {
+                window_bounds: Some(bounds),
+                focus: true,
+                ..Default::default()
+            },
+            |_, cx| cx.new(|cx| app::DreamScreenshotApp::new(cx)),
+        )
         .expect("failed to open DreamScreenshot window");
         cx.activate(true);
     });
