@@ -11,10 +11,8 @@ use crate::{
     overlay,
 };
 
-const WINDOW_WIDTH: f32 = 1280.0;
-const WINDOW_HEIGHT: f32 = 900.0;
 const PAGE_PADDING: f32 = 18.0;
-const PREVIEW_TOP: f32 = 226.0;
+const PREVIEW_TOP: f32 = 242.0;
 const PREVIEW_BOTTOM: f32 = 18.0;
 
 actions!(dream_screenshot, [CopyImage]);
@@ -195,7 +193,7 @@ impl DreamScreenshotApp {
         document.add_annotation(Annotation::new(
             AnnotationKind::Freehand {
                 points: vec![
-                    AnnotationPoint { x: width * 0.12, y: height * 0.72 },
+                    AnnotationAnnotationPoint { x: width * 0.12, y: height * 0.72 },
                     Point { x: width * 0.20, y: height * 0.62 },
                     Point { x: width * 0.28, y: height * 0.69 },
                     Point { x: width * 0.36, y: height * 0.54 },
@@ -360,7 +358,7 @@ impl DreamScreenshotApp {
         Some((image_x, image_y))
     }
 
-    fn begin_crop(&mut self, position: Point<Pixels>, window: &Window, cx: &mut Context<Self>) {
+    fn begin_crop(&mut self, position: gpui::Point<Pixels>, window: &Window, cx: &mut Context<Self>) {
         if !self.crop_mode {
             return;
         }
@@ -475,6 +473,8 @@ impl Render for DreamScreenshotApp {
             );
 
         div()
+            .key_context("DreamScreenshot")
+            .on_action(cx.listener(Self::copy_action))
             .flex()
             .flex_col()
             .size_full()
