@@ -55,7 +55,7 @@ impl DreamScreenshotApp {
         cx.spawn_in(window, async move |this, cx| {
             while let Ok(hotkey) = receiver.recv().await {
                 if this
-                    .update(cx, |view, window, cx| {
+                    .update_in(cx, |view, window, cx| {
                         view.handle_hotkey(hotkey, window, cx)
                     })
                     .is_err()
