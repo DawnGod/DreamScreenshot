@@ -351,7 +351,8 @@ impl DreamScreenshotApp {
         cx.hide();
 
         cx.spawn(async move |this, cx| {
-            let result = cx.background_spawn(async move {
+            let result: anyhow::Result<(ImageDocument, Vec<capture::WindowRegion>)> =
+                cx.background_spawn(async move {
                 std::thread::sleep(Duration::from_millis(140));
                 let captured = capture::capture_primary_monitor()?;
                 let window_regions =
