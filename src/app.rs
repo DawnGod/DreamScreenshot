@@ -842,7 +842,6 @@ impl Render for DreamScreenshotApp {
     }
 }
 
-
 fn utf16_to_utf8_offset(text: &str, offset: usize) -> usize {
     let mut units = 0usize;
     for (byte_index, ch) in text.char_indices() {
@@ -960,8 +959,12 @@ impl EntityInputHandler for DreamScreenshotApp {
         self.marked_text_range = (!new_text.is_empty()).then_some(insertion_start..insertion_end);
 
         self.text_selection = if let Some(selected) = new_selected_range {
-            let start = utf16_to_utf8_offset(new_text, selected.start.min(new_text.encode_utf16().count()));
-            let end = utf16_to_utf8_offset(new_text, selected.end.min(new_text.encode_utf16().count()));
+            let start = utf16_to_utf8_offset(
+                new_text,
+                selected.start.min(new_text.encode_utf16().count()),
+            );
+            let end =
+                utf16_to_utf8_offset(new_text, selected.end.min(new_text.encode_utf16().count()));
             insertion_start + start..insertion_start + end
         } else {
             insertion_end..insertion_end
