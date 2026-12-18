@@ -1,4 +1,5 @@
 use gpui::*;
+use gpui::prelude::*;
 use image::DynamicImage;
 use std::{path::PathBuf, time::Duration};
 use uuid::Uuid;
@@ -40,7 +41,11 @@ pub struct DreamScreenshotApp {
 }
 
 impl DreamScreenshotApp {
-    pub fn new(window: &Window, cx: &mut Context<Self>) -> Self {
+    pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
+        window.set_window_title("DreamScreenshot-Main");
+        if let Err(error) = overlay::register_main_window("DreamScreenshot-Main") {
+            eprintln!("DreamScreenshot: unable to register main editor HWND: {error:#}");
+        }
         let (sender, receiver) = async_channel::unbounded();
         cx.bind_keys([KeyBinding::new(
             "ctrl-c",
@@ -93,7 +98,7 @@ impl DreamScreenshotApp {
     /// Hide the editor before the capture so its own window is not included
     /// in the screenshot. Restore and activate it after XCap has finished.
     fn begin_capture(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let _ = overlay::set_window_visible(window, false);
+        let _ = overlay::set_main_window_visible(false);
         self.status = "正在捕获所有显示器…".into();
         cx.notify();
 
@@ -104,7 +109,7 @@ impl DreamScreenshotApp {
 
             let _ = this.update_in(cx, |view, window, cx| {
                 view.capture_desktop(cx);
-                let _ = overlay::set_window_visible(window, true);
+                let _ = overlay::set_main_window_visible(true);
                 cx.activate(true);
             });
         })
@@ -432,7 +437,7 @@ impl DreamScreenshotApp {
         let document = self.document.as_ref()?;
         let image_width = document.base_image().width() as f32;
         let image_height = document.base_image().height() as f32;
-        let window_size = window.bounds().size;
+        let window_size = window.viewport_size();
         let panel_width = window_size.width.0 - PAGE_PADDING * 2.0;
         let panel_height = window_size.height.0 - PREVIEW_TOP - PREVIEW_BOTTOM;
         if panel_width <= 0.0 || panel_height <= 0.0 {
@@ -531,27 +536,26 @@ impl DreamScreenshotApp {
             }
         };
 
-        let bounds = WindowBounds::Windowed(Bounds::centered(None, size(px(720.0), px(480.0)), cx));
-        let result = cx.open_window(
+        let pin_title = format!("DreamScreenshot-Pin-{}", Uuid::new_v4());
+        let bounds =
+            WindowBounds::Windowed(Bounds::centered(None, size(px(720.0), px(480.0)), cx));
+        cx.open_window(
             WindowOptions {
                 window_bounds: Some(bounds),
                 kind: WindowKind::Floating,
                 ..Default::default()
             },
-            |window, cx| {
-                if let Err(error) = overlay::register_pinned_window(window) {
+            move |window, cx| {
+                window.set_window_title(&pin_title);
+                if let Err(error) = overlay::register_pinned_window(&pin_title) {
                     eprintln!("DreamScreenshot: unable to register pinned window: {error:#}");
                 }
                 cx.new(|_| PinnedImageView { image_path: path })
             },
-        );
+        )
+        .detach_and_log_err(cx);
 
-        match result {
-            Ok(_) => {
-                self.status = "已创建置顶贴图窗口。F4 可切换鼠标穿透；再次按 F4 恢复交互。".into()
-            }
-            Err(error) => self.status = format!("创建贴图窗口失败：{error:#}"),
-        }
+        self.status = "已请求创建置顶贴图窗口。F4 可切换鼠标穿透；再次按 F4 恢复交互。".into();
         cx.notify();
     }
 
@@ -596,8 +600,8 @@ impl Render for DreamScreenshotApp {
         let selection_overlay: Option<AnyElement> =
             self.drag_start.zip(self.drag_end).and_then(|(start, end)| {
                 let document = self.document.as_ref()?;
-                let panel_width = window.bounds().size.width.0 - PAGE_PADDING * 2.0;
-                let panel_height = window.bounds().size.height.0 - PREVIEW_TOP - PREVIEW_BOTTOM;
+                let panel_width = window.viewport_size().width.0 - PAGE_PADDING * 2.0;
+                let panel_height = window.viewport_size().height.0 - PREVIEW_TOP - PREVIEW_BOTTOM;
                 let image_width = document.base_image().width() as f32;
                 let image_height = document.base_image().height() as f32;
                 let scale = (panel_width / image_width).min(panel_height / image_height);
