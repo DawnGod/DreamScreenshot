@@ -83,6 +83,7 @@ mod windows {
         let handle = hwnd(window)?;
         PINNED_HWND.store(handle as isize, Ordering::Release);
         CLICK_THROUGH.store(false, Ordering::Release);
+        set_always_on_top(window, true)?;
         Ok(())
     }
 
