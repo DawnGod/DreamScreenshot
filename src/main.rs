@@ -9,6 +9,7 @@ mod overlay;
 mod storage;
 
 use gpui::{App, Bounds, WindowBounds, WindowOptions, px, size};
+use gpui::prelude::*;
 use gpui_platform::application;
 
 fn main() {
