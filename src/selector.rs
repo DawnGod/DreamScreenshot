@@ -43,8 +43,14 @@ fn normalize_selection(
     image_width: u32,
     image_height: u32,
 ) -> Option<SelectionRect> {
-    let left = start.0.min(end.0).clamp(0, image_width.saturating_sub(1) as i32) as u32;
-    let top = start.1.min(end.1).clamp(0, image_height.saturating_sub(1) as i32) as u32;
+    let left = start
+        .0
+        .min(end.0)
+        .clamp(0, image_width.saturating_sub(1) as i32) as u32;
+    let top = start
+        .1
+        .min(end.1)
+        .clamp(0, image_height.saturating_sub(1) as i32) as u32;
     let right = start.0.max(end.0).clamp(0, image_width as i32) as u32;
     let bottom = start.1.max(end.1).clamp(0, image_height as i32) as u32;
     let width = right.saturating_sub(left);

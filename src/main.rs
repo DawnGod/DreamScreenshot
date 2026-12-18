@@ -6,8 +6,8 @@ mod document;
 mod hotkey;
 mod ocr;
 mod overlay;
-mod storage;
 mod selector;
+mod storage;
 mod text_range;
 
 use gpui::prelude::*;

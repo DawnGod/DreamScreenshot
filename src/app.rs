@@ -230,7 +230,8 @@ impl DreamScreenshotApp {
                     Ok(Some(image)) => match ImageDocument::new(image) {
                         Ok(document) => {
                             view.set_document(document);
-                            view.status = "已完成全屏选区。可继续添加标注、复制、保存或贴图。".into();
+                            view.status =
+                                "已完成全屏选区。可继续添加标注、复制、保存或贴图。".into();
                         }
                         Err(error) => {
                             view.status = format!("处理选区图像失败：{error:#}");
