@@ -390,14 +390,66 @@ impl Render for DreamScreenshot {
                 .children(self.history_entries.iter().map(|entry| {
                     let label=match &entry.kind {
                         crate::models::ClipboardKind::Text => format!("文本 · {}", entry.text.as_deref().unwrap_or("").chars().take(100).collect::<String>().replace('\n'," ")),
-                        crate::models::ClipboardKind::Image => format!("图片 · {}", entry.image_path.as_deref().unwrap_or("")),
+                        crate::models::ClipboardKind::Image => "图片".to_string(),
                         crate::models::ClipboardKind::Html => "HTML 内容".to_string(),
                         crate::models::ClipboardKind::Files => "文件列表".to_string(),
                         crate::models::ClipboardKind::Unknown => "未知内容".to_string(),
                     };
-                    div().px_2().py_1().text_sm().text_color(rgb(0xc6cad4))
-                        .child(format!("{} {}", if entry.pinned {"📌"} else {" "}, label))
-                })))
+                    let copy_entry=entry.clone();
+                    let pin_id=entry.id.clone();
+                    let delete_id=entry.id.clone();
+                    div().id(entry.id.clone()).px_2().py_2().flex().gap_2().items_center()
+                        .child(div().flex_1().text_sm().text_color(rgb(0xc6cad4))
+                            .child(format!("{} {}", if entry.pinned {"📌"} else {" "}, label))
+                            .on_click(cx.listener(move |this,_,_,cx| {
+                                let result=(|| -> anyhow::Result<()> {
+                                    let mut clipboard=arboard::Clipboard::new()?;
+                                    match &copy_entry.kind {
+                                        crate::models::ClipboardKind::Text => clipboard.set_text(copy_entry.text.clone().unwrap_or_default())?,
+                                        crate::models::ClipboardKind::Image => {
+                                            let path=copy_entry.image_path.as_ref().ok_or_else(||anyhow::anyhow!("Image history path is missing"))?;
+                                            let bitmap=image::open(path)?.to_rgba8();
+                                            let (width,height)=bitmap.dimensions();
+                                            clipboard.set_image(arboard::ImageData{width:width as usize,height:height as usize,bytes:std::borrow::Cow::Owned(bitmap.into_raw())})?;
+                                        }
+                                        _ => anyhow::bail!("This clipboard format cannot be restored yet"),
+                                    }
+                                    Ok(())
+                                })();
+                                this.status=match result {
+                                    Ok(())=>"Clipboard item copied.".into(),
+                                    Err(e)=>format!("Copy history item failed: {e:#}"),
+                                };
+                                cx.notify();
+                            })))
+                        .child(div().id(format!("history-pin-{}",entry.id)).px_2().py_1().rounded_md().bg(rgb(0x303746))
+                            .text_sm().child(if entry.pinned {"取消置顶"} else {"置顶"})
+                            .on_click(cx.listener(move |this,_,_,cx| {
+                                let result=(|| -> anyhow::Result<()> {
+                                    let dir=Self::data_dir();
+                                    let store=crate::db::HistoryStore::open(dir.join("history.sqlite3"))?;
+                                    let current=this.history_entries.iter().find(|item|item.id==pin_id).map(|item|item.pinned).unwrap_or(false);
+                                    store.set_pinned(&pin_id,!current)?;
+                                    this.refresh_history()?;
+                                    Ok(())
+                                })();
+                                this.status=match result {Ok(())=>"Clipboard item pin updated.".into(),Err(e)=>format!("Pin update failed: {e:#}")};
+                                cx.notify();
+                            })))
+                        .child(div().id(format!("history-delete-{}",entry.id)).px_2().py_1().rounded_md().bg(rgb(0x493039))
+                            .text_sm().child("删除")
+                            .on_click(cx.listener(move |this,_,_,cx| {
+                                let result=(|| -> anyhow::Result<()> {
+                                    let dir=Self::data_dir();
+                                    let store=crate::db::HistoryStore::open(dir.join("history.sqlite3"))?;
+                                    store.delete(&delete_id)?;
+                                    this.refresh_history()?;
+                                    Ok(())
+                                })();
+                                this.status=match result {Ok(())=>"Clipboard item deleted.".into(),Err(e)=>format!("Delete failed: {e:#}")};
+                                cx.notify();
+                            })))
+                }))
             .child(div().px_4().text_sm().text_color(rgb(0x9ba3b4)).child(self.status.clone()))
     }
 }
