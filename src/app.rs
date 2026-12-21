@@ -36,11 +36,34 @@ impl DreamScreenshot {
         let dir=Self::data_dir().join("exports");
         std::fs::create_dir_all(&dir)?;
         let path=dir.join(format!("screenshot-{}.{}",chrono::Utc::now().format("%Y%m%d-%H%M%S-%3f"),extension));
-        match format {
-            image::ImageFormat::Jpeg => image.to_rgb8().save_with_format(&path,format)?,
-            _ => image.save_with_format(&path,format)?,
-        }
+        Self::write_image(image, &path, format)?;
         Ok(path)
+    }
+    fn write_image(image: image::DynamicImage, path: &std::path::Path, format: image::ImageFormat) -> anyhow::Result<()> {
+        if let Some(parent)=path.parent() { std::fs::create_dir_all(parent)?; }
+        match format {
+            image::ImageFormat::Jpeg => image.to_rgb8().save_with_format(path,format)?,
+            _ => image.save_with_format(path,format)?,
+        }
+        Ok(())
+    }
+    fn save_as(&self) -> anyhow::Result<Option<PathBuf>> {
+        let source=self.active_image().ok_or_else(||anyhow::anyhow!("No image to save"))?;
+        let image=image::open(source)?;
+        let Some(path)=rfd::FileDialog::new()
+            .set_title("Save screenshot")
+            .set_file_name("screenshot.png")
+            .add_filter("PNG image", &["png"])
+            .add_filter("JPEG image", &["jpg", "jpeg"])
+            .add_filter("WebP image", &["webp"])
+            .save_file() else { return Ok(None); };
+        let format=match path.extension().and_then(|v|v.to_str()).unwrap_or("").to_ascii_lowercase().as_str() {
+            "jpg" | "jpeg" => image::ImageFormat::Jpeg,
+            "webp" => image::ImageFormat::WebP,
+            _ => image::ImageFormat::Png,
+        };
+        Self::write_image(image,&path,format)?;
+        Ok(Some(path))
     }
 }
 
@@ -216,17 +239,18 @@ impl Render for DreamScreenshot {
                     }
                     cx.notify();
                 })))
-                .child(action("保存 PNG", "save-png", cx.listener(|this,_,_,cx| {
-                    this.status=match this.export_image(image::ImageFormat::Png,"png") {
-                        Ok(path)=>format!("PNG saved: {}",path.display()),
-                        Err(e)=>format!("PNG save failed: {e:#}"),
+                .child(action("另存为…", "save-as", cx.listener(|this,_,_,cx| {
+                    this.status=match this.save_as() {
+                        Ok(Some(path))=>format!("Screenshot saved: {}",path.display()),
+                        Ok(None)=>"Save cancelled.".into(),
+                        Err(e)=>format!("Save failed: {e:#}"),
                     };
                     cx.notify();
                 })))
-                .child(action("保存 JPEG", "save-jpeg", cx.listener(|this,_,_,cx| {
-                    this.status=match this.export_image(image::ImageFormat::Jpeg,"jpg") {
-                        Ok(path)=>format!("JPEG saved: {}",path.display()),
-                        Err(e)=>format!("JPEG save failed: {e:#}"),
+                .child(action("快速保存 PNG", "save-png", cx.listener(|this,_,_,cx| {
+                    this.status=match this.export_image(image::ImageFormat::Png,"png") {
+                        Ok(path)=>format!("PNG saved: {}",path.display()),
+                        Err(e)=>format!("PNG save failed: {e:#}"),
                     };
                     cx.notify();
                 })))
