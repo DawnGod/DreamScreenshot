@@ -2,7 +2,14 @@ use crate::{annotation::{self, Tool}, models::{ClipboardEntry, ClipboardKind}, s
 #[cfg(windows)]
 use crate::hotkey::GlobalHotkey;
 use eframe::egui;
-use std::{path::PathBuf, sync::{Arc, atomic::{AtomicBool, Ordering}}, time::{Duration, Instant}};
+use std::{path::PathBuf, sync::{Arc, atomic::{AtomicBool, Ordering}}, time::{Duration, Instant}, sync::Mutex};
+
+struct PinnedImage {
+    texture: egui::TextureHandle,
+    source_size: [f32; 2],
+    opacity: Arc<Mutex<f32>>,
+    closed: Arc<AtomicBool>,
+}
 
 pub struct DreamScreenshot {
     status: String,
@@ -24,6 +31,7 @@ pub struct DreamScreenshot {
     monitor_enabled: bool,
     monitor_stop: Option<Arc<AtomicBool>>,
     last_history_refresh: Instant,
+    pinned_image: Option<PinnedImage>,
     #[cfg(windows)]
     hotkey: Option<GlobalHotkey>,
 }
@@ -37,7 +45,9 @@ impl Default for DreamScreenshot {
             preview: None,
             selection: None,
             image_size: [1.0, 1.0],
+            image_size: [1.0, 1.0],
             preview_size: [1.0, 1.0],
+            pinned_image: None,
             tool: Tool::Rectangle,
             annotation_color: [255, 70, 70, 255],
             stroke_width: 3,
@@ -95,6 +105,87 @@ impl DreamScreenshot {
         self.cropped_capture = Some(path);
         self.selection = None;
         Ok(())
+    }
+
+    fn pin_current_image(&mut self, ctx: &egui::Context) {
+        let Some(path) = self.active_image() else {
+            self.status = "Capture an image before pinning it.".into();
+            return;
+        };
+        let result = (|| -> anyhow::Result<PinnedImage> {
+            let bitmap = image::open(&path)?.to_rgba8();
+            let size = [bitmap.width() as usize, bitmap.height() as usize];
+            let color_image = egui::ColorImage::from_rgba_unmultiplied(size, bitmap.as_raw());
+            let texture = ctx.load_texture(
+                format!("pinned-{}", path.file_name().and_then(|n| n.to_str()).unwrap_or("image")),
+                color_image,
+                egui::TextureOptions::LINEAR,
+            );
+            Ok(PinnedImage {
+                texture,
+                source_size: [size[0] as f32, size[1] as f32],
+                opacity: Arc::new(Mutex::new(1.0)),
+                closed: Arc::new(AtomicBool::new(false)),
+            })
+        })();
+        match result {
+            Ok(pinned) => {
+                self.pinned_image = Some(pinned);
+                self.status = "Screenshot opened in an always-on-top pin window.".into();
+            }
+            Err(error) => self.status = format!("Unable to pin screenshot: {error:#}"),
+        }
+    }
+
+    fn show_pinned_viewport(&mut self, ctx: &egui::Context) {
+        let Some(pinned) = self.pinned_image.as_ref() else { return; };
+        if pinned.closed.load(Ordering::Relaxed) {
+            self.pinned_image = None;
+            return;
+        }
+        let texture = pinned.texture.clone();
+        let source_size = pinned.source_size;
+        let opacity = pinned.opacity.clone();
+        let closed = pinned.closed.clone();
+        let viewport_id = egui::ViewportId::from_hash_of("dream-screenshot-pinned-image");
+        let builder = egui::ViewportBuilder::default()
+            .with_title("DreamScreenshot · Pinned image")
+            .with_inner_size([480.0, 360.0])
+            .with_min_inner_size([180.0, 120.0])
+            .with_resizable(true);
+        ctx.show_viewport_deferred(viewport_id, builder, move |viewport_ctx, _class| {
+            if viewport_ctx.input(|input| input.viewport().close_requested()) {
+                closed.store(true, Ordering::Relaxed);
+                return;
+            }
+            viewport_ctx.send_viewport_cmd(egui::ViewportCommand::WindowLevel(egui::WindowLevel::AlwaysOnTop));
+            egui::CentralPanel::default().show(viewport_ctx, |ui| {
+                let mut alpha = opacity.lock().map(|v| *v).unwrap_or(1.0);
+                ui.horizontal(|ui| {
+                    ui.label("Opacity");
+                    if ui.add(egui::Slider::new(&mut alpha, 0.15..=1.0).show_value(true)).changed() {
+                        if let Ok(mut value) = opacity.lock() { *value = alpha; }
+                    }
+                    if ui.small_button("Close").clicked() {
+                        closed.store(true, Ordering::Relaxed);
+                        viewport_ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                    }
+                });
+                ui.separator();
+                let available = ui.available_size().max(egui::vec2(40.0, 40.0));
+                let image_size = egui::vec2(source_size[0], source_size[1]);
+                let scale = (available.x / image_size.x).min(available.y / image_size.y).max(0.01);
+                let draw_size = image_size * scale;
+                let (rect, _) = ui.allocate_exact_size(draw_size, egui::Sense::hover());
+                let alpha_byte = (alpha.clamp(0.0, 1.0) * 255.0).round() as u8;
+                ui.painter().image(
+                    texture.id(),
+                    rect,
+                    egui::Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(1.0, 1.0)),
+                    egui::Color32::from_white_alpha(alpha_byte),
+                );
+            });
+        });
     }
 
     fn refresh_history(&mut self) {
@@ -319,6 +410,7 @@ impl DreamScreenshot {
     }
 
     fn toggle_monitor(&mut self) {
+        self.show_pinned_viewport(ctx);
         if self.monitor_enabled {
             if let Some(stop) = self.monitor_stop.take() { stop.store(true, Ordering::Relaxed); }
             self.monitor_enabled = false;
@@ -402,6 +494,7 @@ impl eframe::App for DreamScreenshot {
                 if ui.button("📷 Capture region").clicked() { self.capture_region(ctx); }
                 #[cfg(windows)]
                 ui.label("Ctrl+Shift+S");
+                if ui.button("📌 Pin image").clicked() { self.pin_current_image(ctx); }
                 if ui.button("Copy image").clicked() { self.copy_image(); }
                 if ui.button("Save as…").clicked() { self.save_as(); }
                 if ui.button("Run OCR").clicked() { self.run_ocr(); }
