@@ -4,14 +4,14 @@ use std::{cell::RefCell, mem::zeroed, ptr::null_mut};
 use windows_sys::Win32::{
     Foundation::{HWND, LPARAM, LRESULT, WPARAM},
     Graphics::Gdi::{
-        BeginPaint, CreatePen, DeleteObject, EndPaint, Rectangle, SelectObject,
-        HOLLOW_BRUSH, PAINTSTRUCT, PS_SOLID,
+        BeginPaint, CreatePen, CreateSolidBrush, DeleteObject, EndPaint, FillRect, GetStockObject,
+        Rectangle, SelectObject, HOLLOW_BRUSH, PAINTSTRUCT, PS_SOLID,
     },
     System::LibraryLoader::GetModuleHandleW,
     UI::WindowsAndMessaging::{
         CreateWindowExW, DefWindowProcW, DispatchMessageW, GetMessageW, InvalidateRect,
         PostQuitMessage, RegisterClassW, ReleaseCapture, SetCapture, SetLayeredWindowAttributes,
-        ShowWindow, TranslateMessage, CS_HREDRAW, CS_VREDRAW, MSG, SW_SHOW, WM_DESTROY,
+        SetForegroundWindow, ShowWindow, TranslateMessage, CS_HREDRAW, CS_VREDRAW, MSG, SW_SHOW, WM_DESTROY,
         WM_KEYDOWN, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_PAINT, WM_ERASEBKGND,
         WNDCLASSW, WS_EX_LAYERED, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
         LWA_ALPHA, VK_ESCAPE, VK_RETURN,
@@ -100,13 +100,19 @@ unsafe extern "system" fn overlay_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lpa
         WM_PAINT => {
             let mut ps: PAINTSTRUCT = zeroed();
             let hdc=BeginPaint(hwnd,&mut ps);
-            // The layered window supplies the dimmed translucent scrim.
+            // Paint an opaque black surface; the layered-window alpha turns it into a dim scrim.
+            let mut client: windows_sys::Win32::Foundation::RECT = zeroed();
+            windows_sys::Win32::UI::WindowsAndMessaging::GetClientRect(hwnd, &mut client);
+            let scrim = CreateSolidBrush(0x00000000);
+            FillRect(hdc, &client, scrim);
+            DeleteObject(scrim);
             // Draw a crisp cyan outline around the active selection.
             STATE.with(|s| {
                 if let (Some((ax,ay)),Some((bx,by)))=(s.borrow().anchor,s.borrow().current) {
                     let pen=CreatePen(PS_SOLID,2,0x00FFD742);
                     let old=SelectObject(hdc,pen);
-                    let brush=SelectObject(hdc,HOLLOW_BRUSH);
+                    let hollow=GetStockObject(HOLLOW_BRUSH as i32);
+                    let brush=SelectObject(hdc,hollow);
                     Rectangle(hdc,ax.min(bx),ay.min(by),ax.max(bx),ay.max(by));
                     SelectObject(hdc,old);
                     SelectObject(hdc,brush);
@@ -149,6 +155,7 @@ pub fn select_primary_display_region(screen_width: i32, screen_height: i32) -> R
         STATE.with(|s| s.borrow_mut().hwnd=hwnd);
         SetLayeredWindowAttributes(hwnd,0,145,LWA_ALPHA);
         ShowWindow(hwnd,SW_SHOW);
+        SetForegroundWindow(hwnd);
         let mut message: MSG=zeroed();
         while GetMessageW(&mut message,null_mut(),0,0)>0 {
             TranslateMessage(&message);
