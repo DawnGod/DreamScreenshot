@@ -3,11 +3,14 @@ use std::path::PathBuf;
 use crate::selection::Selection;
 use crate::annotation::Tool;
 
+gpui::actions!(dream_screenshot, [Undo, Redo, CopyImage]);
+
 const PREVIEW_WIDTH: f32 = 900.0;
 const PREVIEW_HEIGHT: f32 = 520.0;
 
 #[derive(Default)]
 pub struct DreamScreenshot {
+    focus_handle: Option<gpui::FocusHandle>,
     status: String,
     last_capture: Option<PathBuf>,
     cropped_capture: Option<PathBuf>,
@@ -23,6 +26,36 @@ pub struct DreamScreenshot {
 }
 
 impl DreamScreenshot {
+
+    fn undo_action(&mut self, _: &Undo, _: &mut Window, cx: &mut Context<Self>) {
+        if let Some(previous)=self.undo_stack.pop() {
+            if let Some(current)=self.active_image() { self.redo_stack.push(current); }
+            self.cropped_capture=Some(previous);
+            self.status="Undo complete.".into();
+        } else { self.status="Nothing to undo.".into(); }
+        cx.notify();
+    }
+    fn redo_action(&mut self, _: &Redo, _: &mut Window, cx: &mut Context<Self>) {
+        if let Some(next)=self.redo_stack.pop() {
+            if let Some(current)=self.active_image() { self.undo_stack.push(current); }
+            self.cropped_capture=Some(next);
+            self.status="Redo complete.".into();
+        } else { self.status="Nothing to redo.".into(); }
+        cx.notify();
+    }
+    fn copy_action(&mut self, _: &CopyImage, _: &mut Window, cx: &mut Context<Self>) {
+        let result=(|| -> anyhow::Result<()> {
+            let path=self.active_image().ok_or_else(||anyhow::anyhow!("No image to copy"))?;
+            let image=image::open(path)?.to_rgba8();
+            let (width,height)=image.dimensions();
+            let mut clipboard=arboard::Clipboard::new()?;
+            clipboard.set_image(arboard::ImageData{width:width as usize,height:height as usize,bytes:std::borrow::Cow::Owned(image.into_raw())})?;
+            Ok(())
+        })();
+        self.status=match result { Ok(())=>"Image copied to clipboard.".into(),Err(e)=>format!("Copy failed: {e:#}") };
+        cx.notify();
+    }
+
     fn data_dir() -> PathBuf {
         directories::ProjectDirs::from("com", "DawnGod", "DreamScreenshot")
             .map(|d| d.data_dir().to_path_buf())
@@ -83,7 +116,12 @@ impl Render for DreamScreenshot {
 
         // The preview is deliberately the first child at window origin (0, 0):
         // GPUI mouse positions are window-relative, so drag coordinates map directly.
-        div().size_full().bg(rgb(0x17191f)).text_color(rgb(0xe8eaf0))
+        div().size_full().key_context("DreamScreenshot")
+            .when_some(self.focus_handle.as_ref(), |this, handle| this.track_focus(handle))
+            .on_action(cx.listener(Self::undo_action))
+            .on_action(cx.listener(Self::redo_action))
+            .on_action(cx.listener(Self::copy_action))
+            .bg(rgb(0x17191f)).text_color(rgb(0xe8eaf0))
             .flex().flex_col().gap_3()
             .child(
                 div().id("screenshot-preview")
