@@ -17,6 +17,8 @@ pub struct DreamScreenshot {
     tool: Tool,
     undo_stack: Vec<PathBuf>,
     redo_stack: Vec<PathBuf>,
+    annotation_color: Option<[u8; 4]>,
+    stroke_width: Option<i32>,
 }
 
 impl DreamScreenshot {
@@ -27,6 +29,18 @@ impl DreamScreenshot {
     }
     fn active_image(&self) -> Option<PathBuf> {
         self.cropped_capture.clone().or_else(|| self.last_capture.clone())
+    }
+    fn export_image(&self, format: image::ImageFormat, extension: &str) -> anyhow::Result<PathBuf> {
+        let source=self.active_image().ok_or_else(||anyhow::anyhow!("No image to save"))?;
+        let image=image::open(source)?;
+        let dir=Self::data_dir().join("exports");
+        std::fs::create_dir_all(&dir)?;
+        let path=dir.join(format!("screenshot-{}.{}",chrono::Utc::now().format("%Y%m%d-%H%M%S-%3f"),extension));
+        match format {
+            image::ImageFormat::Jpeg => image.to_rgb8().save_with_format(&path,format)?,
+            _ => image.save_with_format(&path,format)?,
+        }
+        Ok(path)
     }
 }
 
@@ -95,6 +109,13 @@ impl Render for DreamScreenshot {
                 .child(action("直线", "tool-line", cx.listener(|this,_,_,cx| { this.tool=Tool::Line; this.status="Line tool selected.".into(); cx.notify(); })))
                 .child(action("马赛克", "tool-mosaic", cx.listener(|this,_,_,cx| { this.tool=Tool::Mosaic; this.status="Mosaic tool selected.".into(); cx.notify(); })))
                 .child(action("模糊", "tool-blur", cx.listener(|this,_,_,cx| { this.tool=Tool::Blur; this.status="Blur tool selected.".into(); cx.notify(); })))
+                .child(action("红色", "color-red", cx.listener(|this,_,_,cx| { this.annotation_color=Some([255,70,70,255]); this.status="Annotation color: red".into(); cx.notify(); })))
+                .child(action("蓝色", "color-blue", cx.listener(|this,_,_,cx| { this.annotation_color=Some([0,160,255,255]); this.status="Annotation color: blue".into(); cx.notify(); })))
+                .child(action("绿色", "color-green", cx.listener(|this,_,_,cx| { this.annotation_color=Some([40,200,120,255]); this.status="Annotation color: green".into(); cx.notify(); })))
+                .child(action("黄色", "color-yellow", cx.listener(|this,_,_,cx| { this.annotation_color=Some([255,210,40,255]); this.status="Annotation color: yellow".into(); cx.notify(); })))
+                .child(action("细", "stroke-thin", cx.listener(|this,_,_,cx| { this.stroke_width=Some(2); this.status="Stroke width: 2 px".into(); cx.notify(); })))
+                .child(action("中", "stroke-medium", cx.listener(|this,_,_,cx| { this.stroke_width=Some(4); this.status="Stroke width: 4 px".into(); cx.notify(); })))
+                .child(action("粗", "stroke-thick", cx.listener(|this,_,_,cx| { this.stroke_width=Some(8); this.status="Stroke width: 8 px".into(); cx.notify(); })))
                 .child(action("应用标注", "apply-annotation", cx.listener(|this,_,_,cx| {
                     let result=(|| -> anyhow::Result<PathBuf> {
                         let source=this.active_image().ok_or_else(||anyhow::anyhow!("Capture a region first"))?;
@@ -102,7 +123,11 @@ impl Render for DreamScreenshot {
                         let image=image::open(&source)?;
                         let rect=s.to_image_rect(PREVIEW_WIDTH,PREVIEW_HEIGHT,image.width(),image.height()).ok_or_else(||anyhow::anyhow!("Selection is too small"))?;
                         let mut edited=image;
-                        crate::annotation::apply(&mut edited,this.tool,(rect.x,rect.y,rect.width,rect.height))?;
+                        crate::annotation::apply(&mut edited,this.tool,(rect.x,rect.y,rect.width,rect.height),crate::annotation::Style {
+                            color:this.annotation_color.unwrap_or([255,70,70,255]),
+                            stroke_width:this.stroke_width.unwrap_or(3),
+                            ..Default::default()
+                        })?;
                         let dir=Self::data_dir().join("captures"); std::fs::create_dir_all(&dir)?;
                         let path=dir.join(format!("annotated-{}.png",chrono::Utc::now().format("%Y%m%d-%H%M%S-%3f")));
                         edited.save(&path)?; Ok(path)
@@ -189,6 +214,20 @@ impl Render for DreamScreenshot {
                         }
                         Err(e) => this.status = format!("Crop failed: {e:#}"),
                     }
+                    cx.notify();
+                })))
+                .child(action("保存 PNG", "save-png", cx.listener(|this,_,_,cx| {
+                    this.status=match this.export_image(image::ImageFormat::Png,"png") {
+                        Ok(path)=>format!("PNG saved: {}",path.display()),
+                        Err(e)=>format!("PNG save failed: {e:#}"),
+                    };
+                    cx.notify();
+                })))
+                .child(action("保存 JPEG", "save-jpeg", cx.listener(|this,_,_,cx| {
+                    this.status=match this.export_image(image::ImageFormat::Jpeg,"jpg") {
+                        Ok(path)=>format!("JPEG saved: {}",path.display()),
+                        Err(e)=>format!("JPEG save failed: {e:#}"),
+                    };
                     cx.notify();
                 })))
                 .child(action("复制图片", "copy-image", cx.listener(|this,_,_,cx| {

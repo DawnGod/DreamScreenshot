@@ -12,25 +12,39 @@ pub enum Tool {
     Mosaic,
 }
 
-pub fn apply(image: &mut DynamicImage, tool: Tool, rect: (u32,u32,u32,u32)) -> Result<()> {
+#[derive(Debug, Clone, Copy)]
+pub struct Style {
+    pub color: [u8; 4],
+    pub stroke_width: i32,
+    pub blur_radius: f32,
+    pub mosaic_block: u32,
+}
+impl Default for Style {
+    fn default() -> Self {
+        Self { color: [255,70,70,255], stroke_width: 3, blur_radius: 8.0, mosaic_block: 12 }
+    }
+}
+
+pub fn apply(image: &mut DynamicImage, tool: Tool, rect: (u32,u32,u32,u32), style: Style) -> Result<()> {
     let (x,y,w,h)=rect;
     let (iw,ih)=image.dimensions();
     ensure!(w>=3 && h>=3, "Select a larger region");
     ensure!(x<iw && y<ih, "Selection is outside the image");
     let w=w.min(iw-x); let h=h.min(ih-y);
     let rgba=image.as_mut_rgba8().ok_or_else(||anyhow::anyhow!("Unsupported image pixel format"))?;
-    let red=Rgba([255,70,70,255]);
+    let color=Rgba(style.color);
+    let stroke=style.stroke_width.clamp(1,24);
     match tool {
-        Tool::Rectangle => draw_rect(rgba,x,y,w,h,red,3),
-        Tool::Arrow => draw_arrow(rgba,(x,y),(x+w-1,y+h-1),red,3),
-        Tool::Line => draw_line(rgba,(x as i32,y as i32),((x+w-1) as i32,(y+h-1) as i32),red,3),
-        Tool::Ellipse => draw_ellipse(rgba,x,y,w,h,red,3),
+        Tool::Rectangle => draw_rect(rgba,x,y,w,h,color,stroke),
+        Tool::Arrow => draw_arrow(rgba,(x,y),(x+w-1,y+h-1),color,stroke),
+        Tool::Line => draw_line(rgba,(x as i32,y as i32),((x+w-1) as i32,(y+h-1) as i32),color,stroke),
+        Tool::Ellipse => draw_ellipse(rgba,x,y,w,h,color,stroke),
         Tool::Blur => {
             let crop=imageops::crop_imm(rgba,x,y,w,h).to_image();
-            let blurred=imageops::blur(&crop,8.0);
+            let blurred=imageops::blur(&crop,style.blur_radius.clamp(1.0,32.0));
             imageops::replace(rgba,&blurred,x as i64,y as i64);
         }
-        Tool::Mosaic => pixelate(rgba,x,y,w,h,12),
+        Tool::Mosaic => pixelate(rgba,x,y,w,h,style.mosaic_block.clamp(2,64)),
     }
     Ok(())
 }
@@ -111,7 +125,7 @@ mod tests {
     #[test]
     fn rectangle_annotation_changes_border_pixels() {
         let mut image=DynamicImage::ImageRgba8(RgbaImage::from_pixel(64,64,Rgba([0,0,0,255])));
-        apply(&mut image,Tool::Rectangle,(8,8,32,24)).unwrap();
+        apply(&mut image,Tool::Rectangle,(8,8,32,24),Style::default()).unwrap();
         assert_eq!(image.get_pixel(8,8),Rgba([255,70,70,255]));
         assert_eq!(image.get_pixel(20,20),Rgba([0,0,0,255]));
     }
@@ -120,20 +134,28 @@ mod tests {
         let image=RgbaImage::from_fn(32,32,|x,_| if x<16 {Rgba([0,0,0,255])} else {Rgba([255,255,255,255])});
         let before=image.get_pixel(15,16).0;
         let mut dynamic=DynamicImage::ImageRgba8(image);
-        apply(&mut dynamic,Tool::Blur,(8,8,16,16)).unwrap();
+        apply(&mut dynamic,Tool::Blur,(8,8,16,16),Style::default()).unwrap();
         assert_ne!(dynamic.get_pixel(15,16).0,before);
     }
     #[test]
     fn mosaic_replaces_blocks_with_average_color() {
         let mut image=DynamicImage::ImageRgba8(RgbaImage::from_fn(24,24,|x, _| if x<12 {Rgba([0,0,0,255])} else {Rgba([255,255,255,255])}));
-        apply(&mut image,Tool::Mosaic,(0,0,24,24)).unwrap();
+        apply(&mut image,Tool::Mosaic,(0,0,24,24),Style::default()).unwrap();
         assert_eq!(image.get_pixel(12,0),Rgba([255,255,255,255]));
         assert_eq!(image.get_pixel(0,0),Rgba([0,0,0,255]));
     }
     #[test]
+    fn custom_style_controls_annotation_color_and_stroke() {
+        let mut image=DynamicImage::ImageRgba8(RgbaImage::from_pixel(48,48,Rgba([0,0,0,255])));
+        let style=Style { color:[0,180,255,255], stroke_width:5, ..Style::default() };
+        apply(&mut image,Tool::Rectangle,(8,8,24,24),style).unwrap();
+        assert_eq!(image.get_pixel(8,8),Rgba([0,180,255,255]));
+        assert_eq!(image.get_pixel(8,10),Rgba([0,180,255,255]));
+    }
+    #[test]
     fn ellipse_draws_an_outline() {
         let mut image=DynamicImage::ImageRgba8(RgbaImage::from_pixel(64,64,Rgba([0,0,0,255])));
-        apply(&mut image,Tool::Ellipse,(8,8,48,48)).unwrap();
+        apply(&mut image,Tool::Ellipse,(8,8,48,48),Style::default()).unwrap();
         assert_ne!(image.get_pixel(32,8),Rgba([0,0,0,255]));
     }
 }

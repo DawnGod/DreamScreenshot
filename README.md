@@ -12,7 +12,9 @@ Windows-first local screenshot/OCR/clipboard desktop application built with Rust
 - Crop selected regions to PNG and run local Tesseract OCR.
 - Save clipboard text and bitmap images to SQLite-backed history.
 - SQLite history supports recent listing, text search, pin/unpin, delete and clear-unpinned.
-- Working raster annotations: rectangle, ellipse, line, arrow, Gaussian blur and pixel mosaic tools with drag-to-select and apply.\n- Multi-step undo/redo using immutable image snapshots.\n- Copy the active image to the Windows clipboard.
+- Working raster annotations: rectangle, ellipse, line, arrow, Gaussian blur and pixel mosaic tools with drag-to-select and apply.
+- Preset annotation colors (red, blue, green, yellow) and adjustable stroke widths.
+- Export active screenshots to PNG or JPEG; JPEG is converted to RGB to discard alpha safely.\n- Multi-step undo/redo using immutable image snapshots.\n- Copy the active image to the Windows clipboard.
 
 ## Windows setup
 1. Install Rust stable with the MSVC toolchain and Visual Studio Build Tools (C++ workload).
@@ -35,7 +37,7 @@ Data is stored in the Windows local application data directory.
 ## Current limitations / next milestone
 The Windows capture action now uses a native primary-display overlay; cross-display selection is intentionally out of scope. The old in-app preview drag interaction remains available for inspecting/cropping a loaded image. The virtual-desktop composite uses the monitor origins reported by the capture backend and the actual captured bitmap dimensions; per-monitor DPI awareness and Windows virtual-screen coordinate validation still need native Windows integration. The preview uses a fixed 900×520 fill surface, so visual aspect ratio may be stretched.
 
-Next: text annotation, configurable annotation color/stroke, save dialog and native global hotkey integration. Also remaining: clipboard watcher/history browser, HTML and file formats, tray integration, floating pin windows, preferences and installer.
+Next: text annotation with Windows font fallback, native Save As dialog and global hotkey integration. Also remaining: clipboard watcher/history browser, HTML and file formats, tray integration, floating pin windows, preferences and installer.
 
 ## Privacy
 Clipboard history may contain sensitive content. Background monitoring is not enabled. Add pause/resume, process exclusions, retention limits and clear-history controls before shipping an always-on watcher. OCR runs locally and does not upload images.
