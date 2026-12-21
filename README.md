@@ -25,6 +25,11 @@ cargo run
 
 Data is stored in the Windows local application data directory.
 
+## Windows-native display foundation
+- Requests Per-Monitor DPI Awareness V2 before creating the GPUI window.
+- Exposes Win32 virtual-screen origin and dimensions using `GetSystemMetrics`.
+- Keeps DPI setup best-effort if another library has already established the process awareness context.
+
 ## Current limitations / next milestone
 The current drag selection runs inside the application preview. It is not yet the full-desktop transparent overlay. The virtual-desktop composite uses the monitor origins reported by the capture backend and the actual captured bitmap dimensions; per-monitor DPI awareness and Windows virtual-screen coordinate validation still need native Windows integration. The preview uses a fixed 900×520 fill surface, so visual aspect ratio may be stretched.
 
