@@ -4,6 +4,17 @@ use screenshots::Screen;
 use std::path::{Path,PathBuf};
 use crate::models::Rect;
 
+/// Capture the primary display only. Cross-display capture is intentionally deferred.
+pub fn capture_primary_display(output: impl AsRef<Path>) -> Result<PathBuf> {
+    let screens = Screen::all().context("Unable to enumerate displays")?;
+    let screen = screens.iter().find(|s| s.display_info.is_primary)
+        .or_else(|| screens.first()).context("No display was detected")?;
+    let bitmap = screen.capture().context("Primary display capture failed")?;
+    if let Some(parent) = output.as_ref().parent() { std::fs::create_dir_all(parent)?; }
+    bitmap.save(output.as_ref()).context("Unable to save primary display capture")?;
+    Ok(output.as_ref().to_path_buf())
+}
+
 pub fn capture_displays(dir:impl AsRef<Path>)->Result<Vec<PathBuf>>{
     std::fs::create_dir_all(dir.as_ref())?;
     let screens=Screen::all().context("Unable to enumerate displays")?;
