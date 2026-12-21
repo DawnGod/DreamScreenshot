@@ -15,7 +15,8 @@ pub struct DreamScreenshot {
     selection: Option<Selection>,
     dragging: bool,
     tool: Tool,
-    undo_image: Option<PathBuf>,
+    undo_stack: Vec<PathBuf>,
+    redo_stack: Vec<PathBuf>,
 }
 
 impl DreamScreenshot {
@@ -90,7 +91,10 @@ impl Render for DreamScreenshot {
             .child(div().px_4().flex().gap_2()
                 .child(action("矩形", "tool-rectangle", cx.listener(|this,_,_,cx| { this.tool=Tool::Rectangle; this.status="Rectangle tool selected. Drag a region, then Apply.".into(); cx.notify(); })))
                 .child(action("箭头", "tool-arrow", cx.listener(|this,_,_,cx| { this.tool=Tool::Arrow; this.status="Arrow tool selected. Drag from start to end, then Apply.".into(); cx.notify(); })))
-                .child(action("模糊", "tool-blur", cx.listener(|this,_,_,cx| { this.tool=Tool::Blur; this.status="Blur tool selected. Select the area to obscure, then Apply.".into(); cx.notify(); })))
+                .child(action("椭圆", "tool-ellipse", cx.listener(|this,_,_,cx| { this.tool=Tool::Ellipse; this.status="Ellipse tool selected.".into(); cx.notify(); })))
+                .child(action("直线", "tool-line", cx.listener(|this,_,_,cx| { this.tool=Tool::Line; this.status="Line tool selected.".into(); cx.notify(); })))
+                .child(action("马赛克", "tool-mosaic", cx.listener(|this,_,_,cx| { this.tool=Tool::Mosaic; this.status="Mosaic tool selected.".into(); cx.notify(); })))
+                .child(action("模糊", "tool-blur", cx.listener(|this,_,_,cx| { this.tool=Tool::Blur; this.status="Blur tool selected.".into(); cx.notify(); })))
                 .child(action("应用标注", "apply-annotation", cx.listener(|this,_,_,cx| {
                     let result=(|| -> anyhow::Result<PathBuf> {
                         let source=this.active_image().ok_or_else(||anyhow::anyhow!("Capture a region first"))?;
@@ -104,14 +108,25 @@ impl Render for DreamScreenshot {
                         edited.save(&path)?; Ok(path)
                     })();
                     match result {
-                        Ok(path) => { this.undo_image=this.active_image(); this.cropped_capture=Some(path); this.selection=None; this.status="Annotation applied.".into(); }
+                        Ok(path) => { if let Some(previous)=this.active_image() { this.undo_stack.push(previous); } this.redo_stack.clear(); this.cropped_capture=Some(path); this.selection=None; this.status="Annotation applied.".into(); }
                         Err(e) => this.status=format!("Annotation failed: {e:#}"),
                     }
                     cx.notify();
                 })))
                 .child(action("撤销", "undo-annotation", cx.listener(|this,_,_,cx| {
-                    if let Some(path)=this.undo_image.take() { this.cropped_capture=Some(path); this.status="Last annotation reverted.".into(); }
-                    else { this.status="Nothing to undo.".into(); }
+                    if let Some(previous)=this.undo_stack.pop() {
+                        if let Some(current)=this.active_image() { this.redo_stack.push(current); }
+                        this.cropped_capture=Some(previous);
+                        this.status="Undo complete.".into();
+                    } else { this.status="Nothing to undo.".into(); }
+                    cx.notify();
+                })))
+                .child(action("重做", "redo-annotation", cx.listener(|this,_,_,cx| {
+                    if let Some(next)=this.redo_stack.pop() {
+                        if let Some(current)=this.active_image() { this.undo_stack.push(current); }
+                        this.cropped_capture=Some(next);
+                        this.status="Redo complete.".into();
+                    } else { this.status="Nothing to redo.".into(); }
                     cx.notify();
                 }))))
             .child(div().px_4().flex().gap_3()
@@ -143,6 +158,8 @@ impl Render for DreamScreenshot {
                             this.last_capture=Some(path.clone());
                             this.cropped_capture=Some(path);
                             this.selection=None;
+                            this.undo_stack.clear();
+                            this.redo_stack.clear();
                             this.ocr_text.clear();
                             this.status="Region captured. Run OCR or copy/save the image.".into();
                         }

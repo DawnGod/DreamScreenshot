@@ -1,13 +1,15 @@
-//! Small local raster annotation primitives used by the screenshot editor.
+//! Raster annotation primitives for screenshot editing.
 use anyhow::{ensure, Result};
 use image::{imageops, DynamicImage, GenericImageView, Rgba, RgbaImage};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Tool {
-    #[default]
-    Rectangle,
+    #[default] Rectangle,
     Arrow,
     Blur,
+    Ellipse,
+    Line,
+    Mosaic,
 }
 
 pub fn apply(image: &mut DynamicImage, tool: Tool, rect: (u32,u32,u32,u32)) -> Result<()> {
@@ -16,21 +18,19 @@ pub fn apply(image: &mut DynamicImage, tool: Tool, rect: (u32,u32,u32,u32)) -> R
     ensure!(w>=3 && h>=3, "Select a larger region");
     ensure!(x<iw && y<ih, "Selection is outside the image");
     let w=w.min(iw-x); let h=h.min(ih-y);
+    let rgba=image.as_mut_rgba8().ok_or_else(||anyhow::anyhow!("Unsupported image pixel format"))?;
+    let red=Rgba([255,70,70,255]);
     match tool {
-        Tool::Rectangle => {
-            let rgba=image.as_mut_rgba8().ok_or_else(|| anyhow::anyhow!("Unsupported image pixel format"))?;
-            draw_rect(rgba,x,y,w,h,Rgba([255,70,70,255]),3);
-        }
-        Tool::Arrow => {
-            let rgba=image.as_mut_rgba8().ok_or_else(|| anyhow::anyhow!("Unsupported image pixel format"))?;
-            draw_arrow(rgba,(x,y),(x+w-1,y+h-1),Rgba([255,70,70,255]),3);
-        }
+        Tool::Rectangle => draw_rect(rgba,x,y,w,h,red,3),
+        Tool::Arrow => draw_arrow(rgba,(x,y),(x+w-1,y+h-1),red,3),
+        Tool::Line => draw_line(rgba,(x as i32,y as i32),((x+w-1) as i32,(y+h-1) as i32),red,3),
+        Tool::Ellipse => draw_ellipse(rgba,x,y,w,h,red,3),
         Tool::Blur => {
-            let rgba=image.as_mut_rgba8().ok_or_else(|| anyhow::anyhow!("Unsupported image pixel format"))?;
             let crop=imageops::crop_imm(rgba,x,y,w,h).to_image();
             let blurred=imageops::blur(&crop,8.0);
             imageops::replace(rgba,&blurred,x as i64,y as i64);
         }
+        Tool::Mosaic => pixelate(rgba,x,y,w,h,12),
     }
     Ok(())
 }
@@ -74,6 +74,36 @@ fn draw_arrow(image:&mut RgbaImage,a:(u32,u32),b:(u32,u32),color:Rgba<u8>,stroke
         draw_line(image,(x1 as i32,y1 as i32),(end.0 as i32,end.1 as i32),color,stroke);
     }
 }
+fn draw_ellipse(image:&mut RgbaImage,x:u32,y:u32,w:u32,h:u32,color:Rgba<u8>,stroke:i32) {
+    let cx=x as f32+(w.saturating_sub(1) as f32/2.0);
+    let cy=y as f32+(h.saturating_sub(1) as f32/2.0);
+    let rx=(w as f32/2.0).max(1.0); let ry=(h as f32/2.0).max(1.0);
+    let steps=((std::f32::consts::TAU*rx.max(ry)).ceil() as usize).max(32);
+    for i in 0..steps {
+        let t=std::f32::consts::TAU*i as f32/steps as f32;
+        put_thick(image,(cx+rx*t.cos()).round() as i32,(cy+ry*t.sin()).round() as i32,color,stroke);
+    }
+}
+fn pixelate(image:&mut RgbaImage,x:u32,y:u32,w:u32,h:u32,block:u32) {
+    let right=x+w; let bottom=y+h;
+    let mut by=y;
+    while by<bottom {
+        let mut bx=x;
+        while bx<right {
+            let ex=(bx+block).min(right); let ey=(by+block).min(bottom);
+            let mut sum=[0_u64;4]; let mut count=0_u64;
+            for py in by..ey { for px in bx..ex {
+                let p=image.get_pixel(px,py).0;
+                for c in 0..4 { sum[c]+=p[c] as u64; }
+                count+=1;
+            }}
+            let avg=Rgba([(sum[0]/count) as u8,(sum[1]/count) as u8,(sum[2]/count) as u8,(sum[3]/count) as u8]);
+            for py in by..ey { for px in bx..ex { image.put_pixel(px,py,avg); }}
+            bx=ex;
+        }
+        by=(by+block).min(bottom);
+    }
+}
 
 #[cfg(test)]
 mod tests {
@@ -87,10 +117,23 @@ mod tests {
     }
     #[test]
     fn blur_changes_selected_region() {
-        let mut image=RgbaImage::from_fn(32,32,|x,y| if x<16 {Rgba([0,0,0,255])} else {Rgba([255,255,255,255])});
+        let image=RgbaImage::from_fn(32,32,|x,_| if x<16 {Rgba([0,0,0,255])} else {Rgba([255,255,255,255])});
         let before=image.get_pixel(15,16).0;
         let mut dynamic=DynamicImage::ImageRgba8(image);
         apply(&mut dynamic,Tool::Blur,(8,8,16,16)).unwrap();
         assert_ne!(dynamic.get_pixel(15,16).0,before);
+    }
+    #[test]
+    fn mosaic_replaces_blocks_with_average_color() {
+        let mut image=DynamicImage::ImageRgba8(RgbaImage::from_fn(24,24,|x, _| if x<12 {Rgba([0,0,0,255])} else {Rgba([255,255,255,255])}));
+        apply(&mut image,Tool::Mosaic,(0,0,24,24)).unwrap();
+        assert_eq!(image.get_pixel(12,0),Rgba([255,255,255,255]));
+        assert_eq!(image.get_pixel(0,0),Rgba([0,0,0,255]));
+    }
+    #[test]
+    fn ellipse_draws_an_outline() {
+        let mut image=DynamicImage::ImageRgba8(RgbaImage::from_pixel(64,64,Rgba([0,0,0,255])));
+        apply(&mut image,Tool::Ellipse,(8,8,48,48)).unwrap();
+        assert_ne!(image.get_pixel(32,8),Rgba([0,0,0,255]));
     }
 }
