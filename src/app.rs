@@ -8,6 +8,7 @@ struct PinnedImage {
     texture: egui::TextureHandle,
     source_size: [f32; 2],
     opacity: Arc<Mutex<f32>>,
+    zoom: Arc<Mutex<f32>>,
     closed: Arc<AtomicBool>,
 }
 
@@ -44,7 +45,6 @@ impl Default for DreamScreenshot {
             cropped_capture: None,
             preview: None,
             selection: None,
-            image_size: [1.0, 1.0],
             image_size: [1.0, 1.0],
             preview_size: [1.0, 1.0],
             pinned_image: None,
@@ -125,6 +125,7 @@ impl DreamScreenshot {
                 texture,
                 source_size: [size[0] as f32, size[1] as f32],
                 opacity: Arc::new(Mutex::new(1.0)),
+                zoom: Arc::new(Mutex::new(1.0)),
                 closed: Arc::new(AtomicBool::new(false)),
             })
         })();
@@ -146,6 +147,7 @@ impl DreamScreenshot {
         let texture = pinned.texture.clone();
         let source_size = pinned.source_size;
         let opacity = pinned.opacity.clone();
+        let zoom = pinned.zoom.clone();
         let closed = pinned.closed.clone();
         let viewport_id = egui::ViewportId::from_hash_of("dream-screenshot-pinned-image");
         let builder = egui::ViewportBuilder::default()
@@ -172,10 +174,18 @@ impl DreamScreenshot {
                     }
                 });
                 ui.separator();
+                let wheel = viewport_ctx.input(|input| input.smooth_scroll_delta.y);
+                if wheel.abs() > 0.0 {
+                    if let Ok(mut factor) = zoom.lock() {
+                        *factor = (*factor * (1.0 + wheel * 0.0015)).clamp(0.1, 8.0);
+                    }
+                }
+                let zoom_factor = zoom.lock().map(|value| *value).unwrap_or(1.0);
+                ui.label(format!("Zoom: {:.0}% · Scroll to zoom", zoom_factor * 100.0));
                 let available = ui.available_size().max(egui::vec2(40.0, 40.0));
                 let image_size = egui::vec2(source_size[0], source_size[1]);
                 let scale = (available.x / image_size.x).min(available.y / image_size.y).max(0.01);
-                let draw_size = image_size * scale;
+                let draw_size = image_size * scale * zoom_factor;
                 let (rect, _) = ui.allocate_exact_size(draw_size, egui::Sense::hover());
                 let alpha_byte = (alpha.clamp(0.0, 1.0) * 255.0).round() as u8;
                 ui.painter().image(
@@ -410,7 +420,6 @@ impl DreamScreenshot {
     }
 
     fn toggle_monitor(&mut self) {
-        self.show_pinned_viewport(ctx);
         if self.monitor_enabled {
             if let Some(stop) = self.monitor_stop.take() { stop.store(true, Ordering::Relaxed); }
             self.monitor_enabled = false;
@@ -474,6 +483,7 @@ impl DreamScreenshot {
 
 impl eframe::App for DreamScreenshot {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        self.show_pinned_viewport(ctx);
         #[cfg(windows)]
         if self.hotkey.as_ref().is_some_and(GlobalHotkey::poll) {
             self.capture_region(ctx);

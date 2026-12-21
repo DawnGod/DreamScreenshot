@@ -11,7 +11,7 @@ Windows-first local screenshot, OCR and clipboard utility built with Rust + egui
 ## Current functionality
 - Capture the primary display and select a region using a native Windows overlay (toolbar or Ctrl+Shift+S global hotkey).
 - Preview screenshots with aspect ratio preserved and drag-select crop/annotation regions.
-- Open the current screenshot in a separate always-on-top, resizable pin window; move it by its title bar, adjust opacity, and close it independently.
+- Open the current screenshot in a separate always-on-top, resizable pin window; move it by its title bar, adjust opacity, scroll to zoom, and close it independently.
 - Raster annotations: rectangle, ellipse, line, arrow, blur and mosaic; Unicode text annotation.
 - Undo/redo image snapshots, copy image, Save As PNG/JPEG/WebP.
 - Local Tesseract OCR adapter (install Tesseract and language data separately).

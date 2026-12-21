@@ -11,10 +11,9 @@ use windows_sys::Win32::{
     Foundation::GetLastError,
     System::Threading::GetCurrentThreadId,
     UI::{
-        Input::KeyboardAndMouse::{MOD_CONTROL, MOD_SHIFT, VK_S},
+        Input::KeyboardAndMouse::{MOD_CONTROL, MOD_SHIFT, VK_S, RegisterHotKey, UnregisterHotKey},
         WindowsAndMessaging::{
-            GetMessageW, PostThreadMessageW, RegisterHotKey, UnregisterHotKey,
-            MSG, WM_HOTKEY, WM_QUIT,
+            GetMessageW, PostThreadMessageW, MSG, WM_HOTKEY, WM_QUIT,
         },
     },
 };
