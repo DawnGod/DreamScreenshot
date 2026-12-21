@@ -102,6 +102,10 @@ impl DreamScreenshot {
     }
 
     fn load_preview(&mut self, ctx: &egui::Context, path: PathBuf) -> anyhow::Result<()> {
+        // A new active image invalidates any OCR result still running for the previous image.
+        self.ocr_result_rx = None;
+        self.ocr_running = false;
+        self.ocr_text.clear();
         let image = image::open(&path)?;
         let rgba = image.to_rgba8();
         let size = [rgba.width() as usize, rgba.height() as usize];
@@ -140,7 +144,7 @@ impl DreamScreenshot {
         match result {
             Ok(pinned) => {
                 self.pinned_images.push(pinned);
-                self.status = "已创建置顶贴图。拖动图片可移动，滚轮可缩放，双击关闭。".into();
+                self.status = "已创建置顶贴图。拖动图片可移动，滚轮缩放，Ctrl+滚轮调透明度，双击关闭。".into();
             }
             Err(error) => self.status = format!("创建贴图失败： {error:#}"),
         }
@@ -151,6 +155,7 @@ impl DreamScreenshot {
         for pin in &self.pinned_images {
             let texture = pin.texture.clone();
             let source_size = pin.source_size;
+            let opacity = pin.opacity.clone();
             let zoom = pin.zoom.clone();
             let closed = pin.closed.clone();
             let viewport_id = egui::ViewportId::from_hash_of(("dream-screenshot-pin", pin.id));
@@ -163,15 +168,20 @@ impl DreamScreenshot {
                 if viewport_ctx.input(|input| input.viewport().close_requested()) { closed.store(true, Ordering::Relaxed); return; }
                 viewport_ctx.send_viewport_cmd(egui::ViewportCommand::WindowLevel(egui::WindowLevel::AlwaysOnTop));
                 egui::CentralPanel::default().frame(egui::Frame::NONE).show(viewport_ctx, |ui| {
-                    let wheel = viewport_ctx.input(|input| input.smooth_scroll_delta.y);
+                    let (wheel, ctrl_down) = viewport_ctx.input(|input| (input.smooth_scroll_delta.y, input.modifiers.ctrl));
                     if wheel.abs() > 0.0 {
-                        if let Ok(mut factor) = zoom.lock() { *factor = (*factor * (1.0 + wheel * 0.0015)).clamp(0.1, 8.0); }
+                        if ctrl_down {
+                            if let Ok(mut alpha) = opacity.lock() { *alpha = (*alpha + wheel * 0.0015).clamp(0.1, 1.0); }
+                        } else if let Ok(mut factor) = zoom.lock() {
+                            *factor = (*factor * (1.0 + wheel * 0.0015)).clamp(0.1, 8.0);
+                        }
                     }
                     let zoom_factor = zoom.lock().map(|value| *value).unwrap_or(1.0);
+                    let alpha = opacity.lock().map(|value| *value).unwrap_or(1.0);
                     let draw_size = egui::vec2(source_size[0], source_size[1]) * zoom_factor;
                     egui::ScrollArea::both().auto_shrink([false, false]).show(ui, |ui| {
                         let (rect, response) = ui.allocate_exact_size(draw_size, egui::Sense::click_and_drag());
-                        ui.painter().image(texture.id(), rect, egui::Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(1.0, 1.0)), egui::Color32::WHITE);
+                        ui.painter().image(texture.id(), rect, egui::Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(1.0, 1.0)), egui::Color32::from_white_alpha((alpha * 255.0).round() as u8));
                         if response.drag_started() { viewport_ctx.send_viewport_cmd(egui::ViewportCommand::StartDrag); }
                         if response.double_clicked() { closed.store(true, Ordering::Relaxed); viewport_ctx.send_viewport_cmd(egui::ViewportCommand::Close); }
                     });
@@ -474,8 +484,63 @@ impl DreamScreenshot {
                 rect.min + egui::vec2(selection.left(), selection.top()),
                 egui::vec2(selection.width(), selection.height())
             );
-            ui.painter().rect_filled(selected, 0.0, egui::Color32::from_rgba_unmultiplied(55, 190, 255, 40));
-            ui.painter().rect_stroke(selected, 0.0, egui::Stroke::new(2.0, egui::Color32::LIGHT_BLUE), egui::StrokeKind::Inside);
+            let painter = ui.painter();
+            let color = egui::Color32::from_rgba_unmultiplied(
+                self.annotation_color[0], self.annotation_color[1],
+                self.annotation_color[2], self.annotation_color[3]
+            );
+            let stroke = egui::Stroke::new(self.stroke_width as f32, color);
+            match self.tool {
+                Tool::Rectangle => {
+                    painter.rect_stroke(selected, 0.0, stroke, egui::StrokeKind::Inside);
+                }
+                Tool::Ellipse => {
+                    let center = selected.center();
+                    let rx = selected.width() * 0.5;
+                    let ry = selected.height() * 0.5;
+                    if rx > 1.0 && ry > 1.0 {
+                        let points = (0..=64).map(|i| {
+                            let angle = std::f32::consts::TAU * i as f32 / 64.0;
+                            center + egui::vec2(rx * angle.cos(), ry * angle.sin())
+                        }).collect::<Vec<_>>();
+                        painter.add(egui::Shape::closed_line(points, stroke));
+                    }
+                }
+                Tool::Line | Tool::Arrow => {
+                    let start = selected.left_top();
+                    let end = selected.right_bottom();
+                    painter.line_segment([start, end], stroke);
+                    if self.tool == Tool::Arrow {
+                        let direction = (end - start).normalized();
+                        let normal = egui::vec2(-direction.y, direction.x);
+                        let head = (18.0_f32).max(self.stroke_width as f32 * 4.0);
+                        painter.line_segment([end, end - direction * head + normal * head * 0.45], stroke);
+                        painter.line_segment([end, end - direction * head - normal * head * 0.45], stroke);
+                    }
+                }
+                Tool::Blur | Tool::Mosaic => {
+                    painter.rect_filled(selected, 0.0, egui::Color32::from_rgba_unmultiplied(
+                        self.annotation_color[0], self.annotation_color[1],
+                        self.annotation_color[2], 65
+                    ));
+                    painter.rect_stroke(selected, 0.0, stroke, egui::StrokeKind::Inside);
+                    painter.text(selected.center(), egui::Align2::CENTER_CENTER,
+                        if self.tool == Tool::Blur { "模糊区域" } else { "马赛克区域" },
+                        egui::FontId::proportional(14.0), egui::Color32::WHITE);
+                }
+                Tool::Text => {
+                    painter.rect_stroke(selected, 0.0, stroke, egui::StrokeKind::Inside);
+                    if !self.annotation_text.trim().is_empty() {
+                        painter.text(selected.left_top() + egui::vec2(5.0, 5.0),
+                            egui::Align2::LEFT_TOP, &self.annotation_text,
+                            egui::FontId::proportional(18.0), color);
+                    } else {
+                        painter.text(selected.center(), egui::Align2::CENTER_CENTER,
+                            "请在左侧输入文字", egui::FontId::proportional(14.0),
+                            egui::Color32::WHITE);
+                    }
+                }
+            }
         }
         self.preview_size = [size.x, size.y];
         ui.label(format!("{} × {} px", source.x as u32, source.y as u32));
@@ -547,6 +612,7 @@ impl eframe::App for DreamScreenshot {
             ui.selectable_value(&mut self.tool, Tool::Blur, "模糊");
             ui.selectable_value(&mut self.tool, Tool::Text, "文字");
             ui.separator();
+            ui.label("在截图上拖动，实时预览当前工具效果；点击“应用标注”保存。");
             ui.label("线条粗细");
             ui.add(egui::Slider::new(&mut self.stroke_width, 1..=24));
             ui.label("颜色");
