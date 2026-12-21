@@ -21,7 +21,6 @@ impl DreamScreenshot {
             .map(|d| d.data_dir().to_path_buf())
             .unwrap_or_else(|| std::env::current_dir().unwrap_or_default().join(".dream-screenshot"))
     }
-
     fn active_image(&self) -> Option<PathBuf> {
         self.cropped_capture.clone().or_else(|| self.last_capture.clone())
     }
@@ -29,9 +28,9 @@ impl DreamScreenshot {
 
 impl Render for DreamScreenshot {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let path_label = self.active_image().map(|p| p.display().to_string())
-            .unwrap_or_else(|| "Capture a display to begin selecting a region".into());
         let preview_path = self.active_image();
+        let path_label = preview_path.as_ref().map(|p| p.display().to_string())
+            .unwrap_or_else(|| "No capture yet".into());
         let selection = self.selection;
         let selection_box = selection.map(|s| {
             div().absolute().left(px(s.left())).top(px(s.top()))
@@ -40,12 +39,52 @@ impl Render for DreamScreenshot {
                 .bg(rgb(0x42d7ff)).opacity(0.18)
         });
 
+        // The preview is deliberately the first child at window origin (0, 0):
+        // GPUI mouse positions are window-relative, so drag coordinates map directly.
         div().size_full().bg(rgb(0x17191f)).text_color(rgb(0xe8eaf0))
-            .p_6().flex().flex_col().gap_3()
-            .child(div().text_2xl().font_semibold().child("DreamScreenshot"))
-            .child(div().text_color(rgb(0x9ba3b4))
+            .flex().flex_col().gap_3()
+            .child(
+                div().id("screenshot-preview")
+                    .w(px(PREVIEW_WIDTH)).h(px(PREVIEW_HEIGHT))
+                    .relative().overflow_hidden().bg(rgb(0x252a34))
+                    .when_some(preview_path.clone(), |this, path| {
+                        this.child(img(path).size_full().object_fit(gpui::ObjectFit::Fill))
+                    })
+                    .when(preview_path.is_none(), |this| {
+                        this.child(div().size_full().flex().items_center().justify_center()
+                            .text_color(rgb(0x9ba3b4))
+                            .child("Capture all displays to load a screenshot preview"))
+                    })
+                    .when_some(selection_box, |this, selection| this.child(selection))
+                    .on_mouse_down(MouseButton::Left, cx.listener(|this, event: &gpui::MouseDownEvent, _, cx| {
+                        if this.active_image().is_some() {
+                            this.selection = Some(Selection::new(event.position.x.0, event.position.y.0));
+                            this.dragging = true;
+                            cx.notify();
+                        }
+                    }))
+                    .on_mouse_move(cx.listener(|this, event: &gpui::MouseMoveEvent, _, cx| {
+                        if this.dragging {
+                            if let Some(selection) = this.selection.as_mut() {
+                                selection.update(event.position.x.0, event.position.y.0);
+                            }
+                            cx.notify();
+                        }
+                    }))
+                    .on_mouse_up(MouseButton::Left, cx.listener(|this, event: &gpui::MouseUpEvent, _, cx| {
+                        if this.dragging {
+                            if let Some(selection) = this.selection.as_mut() {
+                                selection.update(event.position.x.0, event.position.y.0);
+                            }
+                            this.dragging = false;
+                            cx.notify();
+                        }
+                    }))
+            )
+            .child(div().px_4().pt_2().text_2xl().font_semibold().child("DreamScreenshot"))
+            .child(div().px_4().text_color(rgb(0x9ba3b4))
                 .child("Windows 10 / 11 · Drag on the preview to select a crop region"))
-            .child(div().flex().gap_3()
+            .child(div().px_4().flex().gap_3()
                 .child(action("Capture all displays", "capture-displays", cx.listener(|this, _, _, cx| {
                     match crate::screenshot::capture_displays(Self::data_dir().join("captures")) {
                         Ok(paths) => {
@@ -53,7 +92,7 @@ impl Render for DreamScreenshot {
                             this.cropped_capture = None;
                             this.selection = None;
                             this.ocr_text.clear();
-                            this.status = format!("Captured {} display(s). Select a region in the preview.", paths.len());
+                            this.status = format!("Captured {} display(s). Drag on the preview to select.", paths.len());
                         }
                         Err(e) => this.status = format!("Capture failed: {e:#}"),
                     }
@@ -76,7 +115,7 @@ impl Render for DreamScreenshot {
                         Ok(path) => {
                             this.cropped_capture = Some(path);
                             this.selection = None;
-                            this.status = "Region cropped and saved. Run OCR or capture again.".into();
+                            this.status = "Region cropped and saved.".into();
                         }
                         Err(e) => this.status = format!("Crop failed: {e:#}"),
                     }
@@ -110,55 +149,21 @@ impl Render for DreamScreenshot {
                     };
                     cx.notify();
                 }))))
-            .child(div().text_sm().text_color(rgb(0x9ba3b4)).child(path_label))
-            .child(
-                div().id("screenshot-preview")
-                    .w(px(PREVIEW_WIDTH)).h(px(PREVIEW_HEIGHT))
-                    .relative().overflow_hidden()
-                    .bg(rgb(0x252a34)).rounded_lg()
-                    .when_some(preview_path, |this, path| {
-                        this.child(img(path).size_full())
-                    })
-                    .when_some(selection_box, |this, selection| this.child(selection))
-                    .on_mouse_down(MouseButton::Left, cx.listener(|this, event: &gpui::MouseDownEvent, _, cx| {
-                        this.selection = Some(Selection::new(event.position.x.0, event.position.y.0));
-                        this.dragging = true;
-                        cx.notify();
-                    }))
-                    .on_mouse_move(cx.listener(|this, event: &gpui::MouseMoveEvent, _, cx| {
-                        if this.dragging {
-                            if let Some(selection) = this.selection.as_mut() {
-                                selection.update(event.position.x.0, event.position.y.0);
-                            }
-                            cx.notify();
-                        }
-                    }))
-                    .on_mouse_up(MouseButton::Left, cx.listener(|this, event: &gpui::MouseUpEvent, _, cx| {
-                        if this.dragging {
-                            if let Some(selection) = this.selection.as_mut() {
-                                selection.update(event.position.x.0, event.position.y.0);
-                            }
-                            this.dragging = false;
-                            cx.notify();
-                        }
-                    }))
-            )
-            .child(div().p_3().rounded_lg().bg(rgb(0x222630)).flex().flex_col().gap_2()
+            .child(div().px_4().text_sm().text_color(rgb(0x9ba3b4)).child(path_label))
+            .child(div().mx_4().p_3().rounded_lg().bg(rgb(0x222630)).flex().flex_col().gap_2()
                 .child("OCR result")
                 .child(div().text_sm().text_color(rgb(0xc6cad4)).child(
                     if self.ocr_text.is_empty() { "Run OCR to extract text from the active image.".to_string() }
                     else { self.ocr_text.clone() }
                 )))
-            .child(div().text_sm().text_color(rgb(0x9ba3b4)).child(self.status.clone()))
-            .child(div().mt_auto().text_xs().text_color(rgb(0x778092))
-                .child("Local processing · SQLite · No cloud upload"))
+            .child(div().px_4().text_sm().text_color(rgb(0x9ba3b4)).child(self.status.clone()))
     }
 }
 
 fn action(
     label: &'static str,
     id: &'static str,
-    on_click: impl Fn(&mut DreamScreenshot, &gpui::ClickEvent, &mut Window, &mut Context<DreamScreenshot>) + 'static,
+    on_click: impl Fn(&gpui::ClickEvent, &mut Window, &mut gpui::App) + 'static,
 ) -> impl IntoElement {
     div().id(id).px_4().py_3().rounded_md().bg(rgb(0x303746))
         .text_color(rgb(0xf4f6fb)).text_sm().cursor_pointer()
