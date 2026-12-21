@@ -386,7 +386,18 @@ impl Render for DreamScreenshot {
                             Err(e)=>format!("History load failed: {e:#}"),
                         };
                         cx.notify();
-                    }))))
+                    })))
+                    .child(action("清空未置顶", "clear-unpinned-history", cx.listener(|this,_,_,cx| {
+                        let result=(|| -> anyhow::Result<()> {
+                            let dir=Self::data_dir();
+                            let store=crate::db::HistoryStore::open(dir.join("history.sqlite3"))?;
+                            store.clear_unpinned()?;
+                            this.refresh_history()?;
+                            Ok(())
+                        })();
+                        this.status=match result { Ok(())=>"Cleared all unpinned clipboard items.".into(), Err(e)=>format!("Clear history failed: {e:#}") };
+                        cx.notify();
+                    })))
                 .children(self.history_entries.iter().map(|entry| {
                     let label=match &entry.kind {
                         crate::models::ClipboardKind::Text => format!("文本 · {}", entry.text.as_deref().unwrap_or("").chars().take(100).collect::<String>().replace('\n'," ")),
