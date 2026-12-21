@@ -2,14 +2,15 @@
 
 Windows-first local screenshot/OCR/clipboard desktop application built with Rust + GPUI.
 
-## Current preview-selection milestone
-- Capture all attached displays to timestamped PNG files.
-- Display the first captured screen in a GPUI preview.
-- Drag with the left mouse button to draw a selection rectangle.
-- Crop the selected preview rectangle to a new PNG.
-- Run local Tesseract OCR against the active (captured or cropped) image.
-- Save clipboard text and bitmap images to local SQLite-backed history.
-- Selection geometry handles reverse-direction drags and converts preview coordinates to source pixels.
+## Implemented
+- GPUI desktop shell and screenshot preview.
+- Capture all attached displays individually and compose a single virtual-desktop PNG.
+- Composite layout supports negative monitor origins and mixed bitmap dimensions.
+- Drag-selection geometry with reverse-drag normalization and preview-to-image pixel conversion.
+- Crop selected regions to PNG and run local Tesseract OCR.
+- Save clipboard text and bitmap images to SQLite-backed history.
+- SQLite history supports recent listing, text search, pin/unpin, delete and clear-unpinned.
+- Annotation domain model for rectangle, arrow, text and blur.
 
 ## Windows setup
 1. Install Rust stable with the MSVC toolchain and Visual Studio Build Tools (C++ workload).
@@ -18,16 +19,16 @@ Windows-first local screenshot/OCR/clipboard desktop application built with Rust
 4. Run in PowerShell:
 
 ```powershell
-cargo check
+cargo check --all-targets
 cargo run
 ```
 
 Data is stored in the Windows local application data directory.
 
-## Important limitations
-The current selection is a crop interaction inside the application preview, not yet the full-desktop transparent overlay used by Snipaste. The preview uses a fixed 900×520 fill-fit surface; crop mapping is accurate to that surface, but the image may be visually stretched. The next Windows-native milestone is a virtual-desktop overlay with DPI-aware coordinate mapping, multi-monitor bounds, Escape cancellation and a floating annotation toolbar.
+## Current limitations / next milestone
+The current drag selection runs inside the application preview. It is not yet the full-desktop transparent overlay. The virtual-desktop composite uses the monitor origins reported by the capture backend and the actual captured bitmap dimensions; per-monitor DPI awareness and Windows virtual-screen coordinate validation still need native Windows integration. The preview uses a fixed 900×520 fill surface, so visual aspect ratio may be stretched.
 
-The annotation domain model exists, but editable drawing tools, blur rendering, global hotkeys, clipboard background watcher/history browser, HTML and file clipboard formats, tray integration, floating pin windows, preferences and installer remain to be implemented.
+Next: Windows per-monitor DPI awareness, transparent topmost virtual-desktop overlay, Escape cancellation, native hotkey integration, then annotation toolbar and editable shapes. Also remaining: clipboard watcher/history browser, HTML and file formats, tray integration, floating pin windows, preferences and installer.
 
 ## Privacy
-Clipboard history can contain sensitive content. Background monitoring is not enabled. Add pause/resume, process exclusions, retention limits and clear-history controls before shipping an always-on watcher. OCR runs locally and does not upload images.
+Clipboard history may contain sensitive content. Background monitoring is not enabled. Add pause/resume, process exclusions, retention limits and clear-history controls before shipping an always-on watcher. OCR runs locally and does not upload images.
