@@ -6,9 +6,9 @@ use std::{path::PathBuf, sync::{Arc, atomic::{AtomicBool, AtomicU64, Ordering}, 
 
 static NEXT_PIN_ID: AtomicU64 = AtomicU64::new(1);
 
-struct 固定ned图片 {
+struct PinnedImage {
     id: u64,
-    texture: egui::文字ureHandle,
+    texture: egui::TextureHandle,
     source_size: [f32; 2],
     opacity: Arc<Mutex<f32>>,
     zoom: Arc<Mutex<f32>>,
@@ -19,7 +19,7 @@ pub struct DreamScreenshot {
     status: String,
     last_capture: Option<PathBuf>,
     cropped_capture: Option<PathBuf>,
-    preview: Option<egui::文字ureHandle>,
+    preview: Option<egui::TextureHandle>,
     selection: Option<Selection>,
     image_size: [f32; 2],
     preview_size: [f32; 2],
@@ -35,7 +35,7 @@ pub struct DreamScreenshot {
     monitor_enabled: bool,
     monitor_stop: Option<Arc<AtomicBool>>,
     last_history_refresh: Instant,
-    pinned_images: Vec<固定ned图片>,
+    pinned_images: Vec<PinnedImage>,
     #[cfg(windows)]
     hotkey: Option<GlobalHotkey>,
 }
@@ -51,7 +51,7 @@ impl Default for DreamScreenshot {
             image_size: [1.0, 1.0],
             preview_size: [1.0, 1.0],
             pinned_images: Vec::new(),
-            tool: Tool::矩形,
+            tool: Tool::Rectangle,
             annotation_color: [255, 70, 70, 255],
             stroke_width: 3,
             annotation_text: String::new(),
@@ -101,8 +101,8 @@ impl DreamScreenshot {
         let image = image::open(&path)?;
         let rgba = image.to_rgba8();
         let size = [rgba.width() as usize, rgba.height() as usize];
-        let pixels = egui::颜色图片::from_rgba_unmultiplied(size, rgba.as_raw());
-        self.preview = Some(ctx.load_texture("screenshot-preview", pixels, egui::文字ureOptions::LINEAR));
+        let pixels = egui::ColorImage::from_rgba_unmultiplied(size, rgba.as_raw());
+        self.preview = Some(ctx.load_texture("screenshot-preview", pixels, egui::TextureOptions::LINEAR));
         self.image_size = [size[0] as f32, size[1] as f32];
         self.last_capture = Some(path.clone());
         self.cropped_capture = Some(path);
@@ -115,16 +115,16 @@ impl DreamScreenshot {
             self.status = "请先截图，再使用贴图。".into();
             return;
         };
-        let result = (|| -> anyhow::Result<固定ned图片> {
+        let result = (|| -> anyhow::Result<PinnedImage> {
             let bitmap = image::open(&path)?.to_rgba8();
             let size = [bitmap.width() as usize, bitmap.height() as usize];
-            let color_image = egui::颜色图片::from_rgba_unmultiplied(size, bitmap.as_raw());
+            let color_image = egui::ColorImage::from_rgba_unmultiplied(size, bitmap.as_raw());
             let texture = ctx.load_texture(
                 format!("pinned-{}", path.file_name().and_then(|n| n.to_str()).unwrap_or("image")),
                 color_image,
-                egui::文字ureOptions::LINEAR,
+                egui::TextureOptions::LINEAR,
             );
-            Ok(固定ned图片 {
+            Ok(PinnedImage {
                 id: NEXT_PIN_ID.fetch_add(1, Ordering::Relaxed),
                 texture,
                 source_size: [size[0] as f32, size[1] as f32],
@@ -169,7 +169,7 @@ impl DreamScreenshot {
                     let (rect, response) = ui.allocate_exact_size(available, egui::Sense::click_and_drag());
                     if response.drag_started() { viewport_ctx.send_viewport_cmd(egui::ViewportCommand::StartDrag); }
                     let image_rect = egui::Rect::from_center_size(rect.center(), draw_size.min(available));
-                    ui.painter().image(texture.id(), image_rect, egui::Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(1.0, 1.0)), egui::颜色32::WHITE);
+                    ui.painter().image(texture.id(), image_rect, egui::Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(1.0, 1.0)), egui::Color32::WHITE);
                     if response.double_clicked() { closed.store(true, Ordering::Relaxed); viewport_ctx.send_viewport_cmd(egui::ViewportCommand::Close); }
                 });
             });
@@ -244,7 +244,7 @@ impl DreamScreenshot {
                 self.preview_size[0], self.preview_size[1], bitmap.width(), bitmap.height()
             ).ok_or_else(|| anyhow::anyhow!("选择区域太小"))?;
             let bounds = (rect.x, rect.y, rect.width, rect.height);
-            if self.tool == Tool::文字 {
+            if self.tool == Tool::Text {
                 annotation::apply_text(&mut bitmap, bounds, &self.annotation_text, self.annotation_color, 28.0)?;
             } else {
                 annotation::apply(&mut bitmap, self.tool, bounds, annotation::Style {
@@ -321,7 +321,7 @@ impl DreamScreenshot {
             let path = self.active_image().ok_or_else(|| anyhow::anyhow!("没有可复制的图片"))?;
             let bitmap = image::open(path)?.to_rgba8();
             let (width, height) = bitmap.dimensions();
-            arboard::Clipboard::new()?.set_image(arboard::图片Data {
+            arboard::Clipboard::new()?.set_image(arboard::ImageData {
                 width: width as usize,
                 height: height as usize,
                 bytes: std::borrow::Cow::Owned(bitmap.into_raw()),
@@ -346,12 +346,12 @@ impl DreamScreenshot {
                 .add_filter("WebP image", &["webp"])
                 .save_file() else { return Ok(None); };
             let format = match path.extension().and_then(|v| v.to_str()).unwrap_or("").to_ascii_lowercase().as_str() {
-                "jpg" | "jpeg" => image::图片Format::Jpeg,
-                "webp" => image::图片Format::WebP,
-                _ => image::图片Format::Png,
+                "jpg" | "jpeg" => image::ImageFormat::Jpeg,
+                "webp" => image::ImageFormat::WebP,
+                _ => image::ImageFormat::Png,
             };
             match format {
-                image::图片Format::Jpeg => bitmap.to_rgb8().save_with_format(&path, format)?,
+                image::ImageFormat::Jpeg => bitmap.to_rgb8().save_with_format(&path, format)?,
                 _ => bitmap.save_with_format(&path, format)?,
             }
             Ok(Some(path))
@@ -376,12 +376,12 @@ impl DreamScreenshot {
         let result = (|| -> anyhow::Result<()> {
             let mut clipboard = arboard::Clipboard::new()?;
             match &entry.kind {
-                ClipboardKind::文字 => clipboard.set_text(entry.text.clone().unwrap_or_default())?,
-                ClipboardKind::图片 => {
+                ClipboardKind::Text => clipboard.set_text(entry.text.clone().unwrap_or_default())?,
+                ClipboardKind::Image => {
                     let path = entry.image_path.as_ref().ok_or_else(|| anyhow::anyhow!("图片 path missing"))?;
                     let bitmap = image::open(path)?.to_rgba8();
                     let (width, height) = bitmap.dimensions();
-                    clipboard.set_image(arboard::图片Data {
+                    clipboard.set_image(arboard::ImageData {
                         width: width as usize, height: height as usize,
                         bytes: std::borrow::Cow::Owned(bitmap.into_raw()),
                     })?;
@@ -425,7 +425,7 @@ impl DreamScreenshot {
         let (rect, response) = ui.allocate_exact_size(size, egui::Sense::click_and_drag());
         ui.painter().image(texture.id(), rect, egui::Rect::from_min_max(
             egui::Pos2::ZERO, egui::pos2(1.0, 1.0)
-        ), egui::颜色32::WHITE);
+        ), egui::Color32::WHITE);
 
         if response.drag_started() {
             if let Some(pos) = response.interact_pointer_pos() {
@@ -450,8 +450,8 @@ impl DreamScreenshot {
                 rect.min + egui::vec2(selection.left(), selection.top()),
                 egui::vec2(selection.width(), selection.height())
             );
-            ui.painter().rect_filled(selected, 0.0, egui::颜色32::from_rgba_unmultiplied(55, 190, 255, 40));
-            ui.painter().rect_stroke(selected, 0.0, egui::Stroke::new(2.0, egui::颜色32::LIGHT_BLUE), egui::StrokeKind::Inside);
+            ui.painter().rect_filled(selected, 0.0, egui::Color32::from_rgba_unmultiplied(55, 190, 255, 40));
+            ui.painter().rect_stroke(selected, 0.0, egui::Stroke::new(2.0, egui::Color32::LIGHT_BLUE), egui::StrokeKind::Inside);
         }
         self.preview_size = [size.x, size.y];
         ui.label(format!("{} × {} px", source.x as u32, source.y as u32));
@@ -496,18 +496,18 @@ impl eframe::App for DreamScreenshot {
         egui::SidePanel::left("tools").resizable(true).default_width(190.0).show(ctx, |ui| {
             ui.heading("标注工具");
             ui.separator();
-            ui.selectable_value(&mut self.tool, Tool::矩形, "矩形");
-            ui.selectable_value(&mut self.tool, Tool::箭头, "箭头");
-            ui.selectable_value(&mut self.tool, Tool::椭圆, "椭圆");
-            ui.selectable_value(&mut self.tool, Tool::直线, "直线");
-            ui.selectable_value(&mut self.tool, Tool::马赛克, "马赛克");
-            ui.selectable_value(&mut self.tool, Tool::模糊, "模糊");
-            ui.selectable_value(&mut self.tool, Tool::文字, "文字");
+            ui.selectable_value(&mut self.tool, Tool::Rectangle, "矩形");
+            ui.selectable_value(&mut self.tool, Tool::Arrow, "箭头");
+            ui.selectable_value(&mut self.tool, Tool::Ellipse, "椭圆");
+            ui.selectable_value(&mut self.tool, Tool::Line, "直线");
+            ui.selectable_value(&mut self.tool, Tool::Mosaic, "马赛克");
+            ui.selectable_value(&mut self.tool, Tool::Blur, "模糊");
+            ui.selectable_value(&mut self.tool, Tool::Text, "文字");
             ui.separator();
             ui.label("线条粗细");
             ui.add(egui::Slider::new(&mut self.stroke_width, 1..=24));
             ui.label("颜色");
-            let mut color = egui::颜色32::from_rgba_unmultiplied(
+            let mut color = egui::Color32::from_rgba_unmultiplied(
                 self.annotation_color[0], self.annotation_color[1],
                 self.annotation_color[2], self.annotation_color[3]
             );
@@ -558,11 +558,11 @@ impl eframe::App for DreamScreenshot {
                 for entry in self.history_entries.clone() {
                     ui.group(|ui| {
                         let summary = match &entry.kind {
-                            ClipboardKind::文字 => entry.text.as_deref().unwrap_or("").chars().take(120).collect::<String>(),
-                            ClipboardKind::图片 => "图片".into(),
+                            ClipboardKind::Text => entry.text.as_deref().unwrap_or("").chars().take(120).collect::<String>(),
+                            ClipboardKind::Image => "图片".into(),
                             ClipboardKind::Html => "网页内容".into(),
-                            ClipboardKind::文件 => "文件".into(),
-                            ClipboardKind::未知格式 => "未知格式".into(),
+                            ClipboardKind::Files => "文件".into(),
+                            ClipboardKind::Unknown => "未知格式".into(),
                         };
                         ui.label(if entry.pinned { format!("📌 {summary}") } else { summary });
                         ui.horizontal(|ui| {
