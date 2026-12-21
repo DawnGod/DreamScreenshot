@@ -38,6 +38,8 @@ pub struct DreamScreenshot {
     monitor_stop: Option<Arc<AtomicBool>>,
     last_history_refresh: Instant,
     pinned_images: Vec<PinnedImage>,
+    history_open: bool,
+    options_open: bool,
     #[cfg(windows)]
     hotkey: Option<GlobalHotkey>,
 }
@@ -53,6 +55,8 @@ impl Default for DreamScreenshot {
             image_size: [1.0, 1.0],
             preview_size: [1.0, 1.0],
             pinned_images: Vec::new(),
+            history_open: false,
+            options_open: false,
             tool: Tool::Rectangle,
             annotation_color: [255, 70, 70, 255],
             stroke_width: 3,
@@ -84,9 +88,38 @@ impl DreamScreenshot {
                 Err(error) => app.status = format!("全局快捷键不可用（Ctrl+Shift+S）： {error:#}"),
             }
         }
+        // Load a real CJK font from Windows instead of relying on glyphs that egui does not ship.
+        #[cfg(windows)]
+        {
+            for font_path in [
+                r"C:\Windows\Fonts\msyh.ttc",
+                r"C:\Windows\Fonts\simhei.ttf",
+                r"C:\Windows\Fonts\Deng.ttf",
+            ] {
+                if let Ok(bytes) = std::fs::read(font_path) {
+                    let mut fonts = egui::FontDefinitions::default();
+                    fonts.font_data.insert(
+                        "dream-cjk".to_owned(),
+                        std::sync::Arc::new(egui::FontData::from_owned(bytes)),
+                    );
+                    fonts.families.entry(egui::FontFamily::Proportional)
+                        .or_default().insert(0, "dream-cjk".to_owned());
+                    fonts.families.entry(egui::FontFamily::Monospace)
+                        .or_default().insert(0, "dream-cjk".to_owned());
+                    cc.egui_ctx.set_fonts(fonts);
+                    break;
+                }
+            }
+        }
         let mut style = (*cc.egui_ctx.style()).clone();
         style.visuals = egui::Visuals::dark();
-        style.spacing.item_spacing = egui::vec2(8.0, 8.0);
+        style.visuals.panel_fill = egui::Color32::from_rgb(17, 19, 26);
+        style.visuals.window_fill = egui::Color32::from_rgb(25, 28, 38);
+        style.visuals.widgets.inactive.bg_fill = egui::Color32::from_rgb(39, 43, 56);
+        style.visuals.widgets.hovered.bg_fill = egui::Color32::from_rgb(55, 65, 84);
+        style.visuals.selection.bg_fill = egui::Color32::from_rgb(40, 115, 210);
+        style.spacing.item_spacing = egui::vec2(10.0, 10.0);
+        style.spacing.button_padding = egui::vec2(12.0, 8.0);
         cc.egui_ctx.set_style(style);
         app
     }
@@ -559,12 +592,9 @@ impl eframe::App for DreamScreenshot {
             self.ocr_result_rx = None;
             self.ocr_running = false;
             match result {
-                Some(Ok(text)) => {
-                    self.ocr_text = text;
-                    self.status = "文字识别完成。".into();
-                }
-                Some(Err(error)) => self.status = format!("文字识别失败： {error}"),
-                None => self.status = "OCR 后台任务意外退出，请重试。".into(),
+                Some(Ok(text)) => { self.ocr_text = text; self.status = "文字识别完成".into(); }
+                Some(Err(error)) => self.status = format!("文字识别失败：{error}"),
+                None => self.status = "OCR 任务意外退出，请重试".into(),
             }
         } else if self.ocr_running {
             ctx.request_repaint_after(Duration::from_millis(100));
@@ -574,136 +604,201 @@ impl eframe::App for DreamScreenshot {
             self.capture_region(ctx);
         }
         if self.monitor_enabled {
-            if self.last_history_refresh.elapsed() >= Duration::from_secs(2) {
-                self.refresh_history();
-            }
+            if self.last_history_refresh.elapsed() >= Duration::from_secs(2) { self.refresh_history(); }
             ctx.request_repaint_after(Duration::from_millis(700));
         }
-
         if !ctx.wants_keyboard_input() && ctx.input(|i| i.modifiers.ctrl && i.key_pressed(egui::Key::Z)) { self.undo(ctx); }
         if !ctx.wants_keyboard_input() && ctx.input(|i| i.modifiers.ctrl && i.key_pressed(egui::Key::Y)) { self.redo(ctx); }
         if !ctx.wants_keyboard_input() && ctx.input(|i| i.modifiers.ctrl && i.key_pressed(egui::Key::C)) && self.preview.is_some() { self.copy_image(); }
 
-        egui::TopBottomPanel::top("toolbar").show(ctx, |ui| {
-            ui.horizontal_wrapped(|ui| {
-                if ui.button("📷 截图").clicked() { self.capture_region(ctx); }
-                #[cfg(windows)]
-                ui.label("Ctrl+Shift+S");
-                if ui.button("📌 贴图").clicked() { self.pin_current_image(ctx); }
-                ui.label(format!("{} 张贴图", self.pinned_images.len()));
-                if ui.button("复制图片").clicked() { self.copy_image(); }
-                if ui.button("另存为…").clicked() { self.save_as(); }
-                if ui.button("识别文字").clicked() { self.run_ocr(); }
-                if ui.button("裁剪选区").clicked() { self.crop_selection(ctx); }
-                if ui.button("应用标注").clicked() { self.apply_annotation(ctx); }
-                if ui.button("撤销").clicked() { self.undo(ctx); }
-                if ui.button("重做").clicked() { self.redo(ctx); }
+        // Compact command bar: actions only, no permanent side panels.
+        egui::TopBottomPanel::top("ds_header").exact_height(64.0).show(ctx, |ui| {
+            ui.horizontal_centered(|ui| {
+                ui.add_space(8.0);
+                ui.label(egui::RichText::new("◈").size(25.0).color(egui::Color32::from_rgb(93, 166, 255)));
+                ui.vertical(|ui| {
+                    ui.label(egui::RichText::new("DreamScreenshot").size(17.0).strong());
+                    ui.label(egui::RichText::new("截图 · 标注 · 贴图").size(11.0).color(egui::Color32::from_gray(150)));
+                });
+                ui.add_space(20.0);
+                if ui.button("＋ 截图").clicked() { self.capture_region(ctx); }
+                if ui.button("贴图").clicked() { self.pin_current_image(ctx); }
+                if ui.button("复制").clicked() { self.copy_image(); }
+                if ui.button("保存").clicked() { self.save_as(); }
+                if ui.button(if self.ocr_running { "识别中…" } else { "文字识别" }).clicked() { self.run_ocr(); }
+                ui.separator();
+                if ui.selectable_label(self.history_open, "剪贴板历史").clicked() {
+                    self.history_open = !self.history_open;
+                    if self.history_open { self.refresh_history(); }
+                }
+                if ui.selectable_label(self.options_open, "工具设置").clicked() { self.options_open = !self.options_open; }
+                ui.add_space(8.0);
             });
         });
 
-        egui::SidePanel::left("tools").resizable(true).default_width(190.0).show(ctx, |ui| {
-            ui.heading("标注工具");
-            ui.separator();
-            ui.selectable_value(&mut self.tool, Tool::Rectangle, "矩形");
-            ui.selectable_value(&mut self.tool, Tool::Arrow, "箭头");
-            ui.selectable_value(&mut self.tool, Tool::Ellipse, "椭圆");
-            ui.selectable_value(&mut self.tool, Tool::Line, "直线");
-            ui.selectable_value(&mut self.tool, Tool::Mosaic, "马赛克");
-            ui.selectable_value(&mut self.tool, Tool::Blur, "模糊");
-            ui.selectable_value(&mut self.tool, Tool::Text, "文字");
-            ui.separator();
-            ui.label("在截图上拖动，实时预览当前工具效果；点击“应用标注”保存。");
-            ui.label("线条粗细");
-            ui.add(egui::Slider::new(&mut self.stroke_width, 1..=24));
-            ui.label("颜色");
-            let mut color = egui::Color32::from_rgba_unmultiplied(
-                self.annotation_color[0], self.annotation_color[1],
-                self.annotation_color[2], self.annotation_color[3]
-            );
-            if ui.color_edit_button_srgba(&mut color).changed() {
-                self.annotation_color = [color.r(), color.g(), color.b(), color.a()];
-            }
-            ui.label("文字标注");
-            ui.text_edit_multiline(&mut self.annotation_text);
-            if ui.button("从剪贴板粘贴文字").clicked() {
-                self.annotation_text = arboard::Clipboard::new().and_then(|mut c| c.get_text())
-                    .unwrap_or_default();
-            }
-            ui.separator();
-            ui.heading("识别结果");
-            ui.text_edit_multiline(&mut self.ocr_text);
-            if ui.button("复制识别文字").clicked() {
-                self.status = match arboard::Clipboard::new().and_then(|mut c| c.set_text(self.ocr_text.clone())) {
-                    Ok(()) => "识别文字已复制。".into(),
-                    Err(error) => format!("复制识别文字失败： {error}"),
-                };
-            }
-        });
-
-        egui::SidePanel::right("history").resizable(true).default_width(280.0).show(ctx, |ui| {
-            ui.horizontal(|ui| {
-                ui.heading("剪贴板历史");
-                if ui.button("↻").on_hover_text("刷新历史").clicked() { self.refresh_history(); }
-            });
-            let before = self.history_query.clone();
-            ui.text_edit_singleline(&mut self.history_query);
-            if before != self.history_query { self.refresh_history(); }
-            ui.horizontal(|ui| {
-                if ui.button(if self.monitor_enabled { "暂停监听" } else { "开始监听" }).clicked() {
-                    self.toggle_monitor();
-                }
-                if ui.button("清空未固定项").clicked() {
-                    let result = (|| -> anyhow::Result<()> {
-                        let store = crate::db::HistoryStore::open(Self::data_dir().join("history.sqlite3"))?;
-                        store.clear_unpinned()?;
-                        Ok(())
-                    })();
-                    self.status = match result { Ok(()) => "未固定记录已清空。".into(), Err(error) => format!("清空失败： {error:#}") };
-                    self.refresh_history();
-                }
-            });
-            ui.separator();
-            egui::ScrollArea::vertical().show(ui, |ui| {
-                for entry in self.history_entries.clone() {
-                    ui.group(|ui| {
-                        let summary = match &entry.kind {
-                            ClipboardKind::Text => entry.text.as_deref().unwrap_or("").chars().take(120).collect::<String>(),
-                            ClipboardKind::Image => "图片".into(),
-                            ClipboardKind::Html => "网页内容".into(),
-                            ClipboardKind::Files => "文件".into(),
-                            ClipboardKind::Unknown => "未知格式".into(),
-                        };
-                        ui.label(if entry.pinned { format!("📌 {summary}") } else { summary });
-                        ui.horizontal(|ui| {
-                            if ui.small_button("复制").clicked() { self.copy_history_entry(&entry); }
-                            if ui.small_button(if entry.pinned { "取消固定" } else { "固定" }).clicked() {
-                                let result = crate::db::HistoryStore::open(Self::data_dir().join("history.sqlite3"))
-                                    .and_then(|store| store.set_pinned(&entry.id, !entry.pinned));
-                                self.status = match result { Ok(()) => "固定状态已更新。".into(), Err(error) => format!("固定失败： {error:#}") };
-                                self.refresh_history();
-                            }
-                            if ui.small_button("删除").clicked() {
-                                let result = crate::db::HistoryStore::open(Self::data_dir().join("history.sqlite3"))
-                                    .and_then(|store| store.delete(&entry.id));
-                                self.status = match result { Ok(()) => "记录已删除。".into(), Err(error) => format!("删除失败： {error:#}") };
-                                self.refresh_history();
-                            }
+        // Canvas owns the workspace. The screenshot is the visual focus.
+        egui::CentralPanel::default()
+            .frame(egui::Frame::NONE.fill(egui::Color32::from_rgb(13, 15, 21)).inner_margin(egui::Margin::same(18)))
+            .show(ctx, |ui| {
+                ui.horizontal(|ui| {
+                    ui.label(egui::RichText::new("编辑工作区").size(13.0).strong().color(egui::Color32::from_gray(190)));
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if self.preview.is_some() {
+                            ui.label(egui::RichText::new(format!("{:.0} × {:.0}", self.image_size[0], self.image_size[1])).size(11.0).color(egui::Color32::GRAY));
+                        }
+                    });
+                });
+                ui.add_space(12.0);
+                egui::Frame::default()
+                    .fill(egui::Color32::from_rgb(24, 27, 36))
+                    .inner_margin(egui::Margin::same(14))
+                    .show(ui, |ui| {
+                        ui.set_min_height((ui.available_height() - 92.0).max(260.0));
+                        egui::ScrollArea::both().auto_shrink([false, false]).show(ui, |ui| {
+                            ui.centered_and_justified(|ui| self.draw_preview(ui));
                         });
                     });
-                }
+                ui.add_space(12.0);
+                ui.horizontal_wrapped(|ui| {
+                    ui.label(egui::RichText::new("工具").strong().color(egui::Color32::from_gray(170)));
+                    ui.separator();
+                    for (tool, label) in [
+                        (Tool::Rectangle, "矩形"),
+                        (Tool::Arrow, "箭头"),
+                        (Tool::Ellipse, "椭圆"),
+                        (Tool::Line, "直线"),
+                        (Tool::Mosaic, "马赛克"),
+                        (Tool::Blur, "模糊"),
+                        (Tool::Text, "文字"),
+                    ] {
+                        ui.selectable_value(&mut self.tool, tool, label);
+                    }
+                    ui.separator();
+                    if ui.button("裁剪选区").clicked() { self.crop_selection(ctx); }
+                    if ui.button("应用标注").clicked() { self.apply_annotation(ctx); }
+                    if ui.button("撤销").clicked() { self.undo(ctx); }
+                    if ui.button("重做").clicked() { self.redo(ctx); }
+                });
+                ui.add_space(6.0);
+                ui.horizontal(|ui| {
+                    ui.label(egui::RichText::new(&self.status).size(11.0).color(egui::Color32::from_gray(155)));
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        #[cfg(windows)]
+                        ui.label(egui::RichText::new("Ctrl + Shift + S 截图").size(10.0).color(egui::Color32::DARK_GRAY));
+                    });
+                });
             });
-        });
-        egui::CentralPanel::default().show(ctx, |ui| {
-            ui.heading("DreamScreenshot");
-            ui.label("Windows 10 / 11 · 屏幕截图");
-            ui.separator();
-            egui::ScrollArea::both().auto_shrink([false, false]).show(ui, |ui| {
-                self.draw_preview(ui);
-            });
-            ui.separator();
-            ui.label(&self.status);
-        });
 
+        // Optional floating inspector; hidden by default to keep the editor uncluttered.
+        if self.options_open {
+            egui::Window::new("工具设置")
+                .default_width(280.0)
+                .resizable(true)
+                .show(ctx, |ui| {
+                    if ui.button("关闭").clicked() { self.options_open = false; }
+                    ui.separator();
+                    ui.label("线条粗细");
+                    ui.add(egui::Slider::new(&mut self.stroke_width, 1..=24));
+                    ui.label("标注颜色");
+                    let mut color = egui::Color32::from_rgba_unmultiplied(
+                        self.annotation_color[0], self.annotation_color[1],
+                        self.annotation_color[2], self.annotation_color[3]
+                    );
+                    if ui.color_edit_button_srgba(&mut color).changed() {
+                        self.annotation_color = [color.r(), color.g(), color.b(), color.a()];
+                    }
+                    if self.tool == Tool::Text {
+                        ui.separator();
+                        ui.label("文字内容");
+                        ui.text_edit_multiline(&mut self.annotation_text);
+                        if ui.button("从剪贴板粘贴").clicked() {
+                            self.annotation_text = arboard::Clipboard::new().and_then(|mut c| c.get_text()).unwrap_or_default();
+                        }
+                    }
+                    ui.separator();
+                    ui.label("提示：在图片上拖动即可预览标注；确认后点击“应用标注”。");
+                });
+        }
+
+        if self.history_open {
+            egui::Window::new("剪贴板历史")
+                .default_width(360.0)
+                .default_height(520.0)
+                .resizable(true)
+                .show(ctx, |ui| {
+                    if ui.button("关闭").clicked() { self.history_open = false; }
+                    ui.separator();
+                    ui.horizontal(|ui| {
+                        ui.text_edit_singleline(&mut self.history_query);
+                        if ui.button("搜索").clicked() { self.refresh_history(); }
+                        if ui.button("刷新").clicked() { self.refresh_history(); }
+                    });
+                    ui.horizontal(|ui| {
+                        if ui.button(if self.monitor_enabled { "暂停监听" } else { "开始监听" }).clicked() { self.toggle_monitor(); }
+                        if ui.button("清空未固定").clicked() {
+                            let result = crate::db::HistoryStore::open(Self::data_dir().join("history.sqlite3"))
+                                .and_then(|store| store.clear_unpinned());
+                            self.status = match result {
+                                Ok(()) => "未固定记录已清空".into(),
+                                Err(error) => format!("清空失败：{error:#}"),
+                            };
+                            self.refresh_history();
+                        }
+                    });
+                    ui.separator();
+                    egui::ScrollArea::vertical().show(ui, |ui| {
+                        for entry in self.history_entries.clone() {
+                            egui::Frame::default()
+                                .fill(egui::Color32::from_rgb(31, 35, 46))
+                                .inner_margin(egui::Margin::same(8))
+                                .show(ui, |ui| {
+                                    let summary = match &entry.kind {
+                                        ClipboardKind::Text => entry.text.as_deref().unwrap_or("").chars().take(160).collect::<String>(),
+                                        ClipboardKind::Image => "图片".into(),
+                                        ClipboardKind::Html => "网页内容".into(),
+                                        ClipboardKind::Files => "文件".into(),
+                                        ClipboardKind::Unknown => "未知格式".into(),
+                                    };
+                                    ui.label(if entry.pinned { format!("📌 {summary}") } else { summary });
+                                    ui.horizontal(|ui| {
+                                        if ui.small_button("复制").clicked() { self.copy_history_entry(&entry); }
+                                        if ui.small_button(if entry.pinned { "取消固定" } else { "固定" }).clicked() {
+                                            let result = crate::db::HistoryStore::open(Self::data_dir().join("history.sqlite3"))
+                                                .and_then(|store| store.set_pinned(&entry.id, !entry.pinned));
+                                            self.status = match result { Ok(()) => "固定状态已更新".into(), Err(error) => format!("固定失败：{error:#}") };
+                                            self.refresh_history();
+                                        }
+                                        if ui.small_button("删除").clicked() {
+                                            let result = crate::db::HistoryStore::open(Self::data_dir().join("history.sqlite3"))
+                                                .and_then(|store| store.delete(&entry.id));
+                                            self.status = match result { Ok(()) => "记录已删除".into(), Err(error) => format!("删除失败：{error:#}") };
+                                            self.refresh_history();
+                                        }
+                                    });
+                                });
+                            ui.add_space(6.0);
+                        }
+                    });
+                });
+        }
+
+        if !self.ocr_text.is_empty() {
+            egui::Window::new("文字识别结果")
+                .default_width(420.0)
+                .default_height(260.0)
+                .resizable(true)
+                .show(ctx, |ui| {
+                    if ui.button("关闭").clicked() { self.ocr_text.clear(); }
+                    ui.separator();
+                    ui.text_edit_multiline(&mut self.ocr_text);
+                    if ui.button("复制识别文字").clicked() {
+                        self.status = match arboard::Clipboard::new().and_then(|mut c| c.set_text(self.ocr_text.clone())) {
+                            Ok(()) => "识别文字已复制".into(),
+                            Err(error) => format!("复制失败：{error}"),
+                        };
+                    }
+                });
+        }
     }
 }
 
