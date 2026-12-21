@@ -1,6 +1,6 @@
 //! Small local raster annotation primitives used by the screenshot editor.
 use anyhow::{ensure, Result};
-use image::{imageops, DynamicImage, Rgba, RgbaImage};
+use image::{imageops, DynamicImage, GenericImageView, Rgba, RgbaImage};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Tool {
