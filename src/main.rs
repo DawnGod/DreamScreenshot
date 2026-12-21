@@ -4,6 +4,7 @@ mod db;
 mod models;
 mod ocr;
 mod screenshot;
+mod selection;
 
 use anyhow::Result;
 use gpui::{AppContext, Application, WindowOptions};
