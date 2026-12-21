@@ -25,6 +25,8 @@ pub struct DreamScreenshot {
     annotation_text: String,
     history_entries: Vec<crate::models::ClipboardEntry>,
     history_query: String,
+    monitor_enabled: bool,
+    monitor_stop: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
 }
 
 impl DreamScreenshot {
@@ -414,6 +416,23 @@ impl Render for DreamScreenshot {
                         };
                         cx.notify();
                     })))
+                    .child(action(if self.monitor_enabled {"停止自动监听"} else {"启动自动监听"}, "toggle-clipboard-monitor", cx.listener(|this,_,_,cx| {
+                        if this.monitor_enabled {
+                            if let Some(stop)=this.monitor_stop.take() {
+                                stop.store(true,std::sync::atomic::Ordering::Relaxed);
+                            }
+                            this.monitor_enabled=false;
+                            this.status="Clipboard monitoring paused.".into();
+                        } else {
+                            let dir=Self::data_dir();
+                            let stop=std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+                            crate::clipboard::start_monitor(dir.join("history.sqlite3"),dir.join("clipboard-images"),stop.clone());
+                            this.monitor_stop=Some(stop);
+                            this.monitor_enabled=true;
+                            this.status="Clipboard monitoring enabled (700 ms polling; max 500 unpinned entries).".into();
+                        }
+                        cx.notify();
+                    })))
                     .child(action("清空未置顶", "clear-unpinned-history", cx.listener(|this,_,_,cx| {
                         let result=(|| -> anyhow::Result<()> {
                             let dir=Self::data_dir();
@@ -437,6 +456,11 @@ impl Render for DreamScreenshot {
                     let pin_id=entry.id.clone();
                     let delete_id=entry.id.clone();
                     div().id(("history-entry", index)).px_2().py_2().flex().gap_2().items_center()
+                        .when(entry.image_path.is_some(), |row| {
+                            let path=entry.image_path.clone().map(PathBuf::from).unwrap_or_default();
+                            row.child(div().id(("history-thumbnail", index)).w(px(64.0)).h(px(44.0)).overflow_hidden()
+                                .child(img(path).size_full().object_fit(gpui::ObjectFit::Contain)))
+                        })
                         .child(div().id(("history-copy", index)).flex_1().text_sm().text_color(rgb(0xc6cad4))
                             .child(format!("{} {}", if entry.pinned {"📌"} else {" "}, label))
                             .on_click(cx.listener(move |this,_,_,cx| {
