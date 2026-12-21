@@ -692,7 +692,8 @@ impl eframe::App for DreamScreenshot {
                     });
                 });
                 egui::ScrollArea::vertical().show(ui, |ui| {
-                    for entry in self.history_entries.iter().take(8) {
+                    let recent_entries = self.history_entries.iter().take(8).cloned().collect::<Vec<_>>();
+                    for entry in recent_entries {
                         ui.horizontal(|ui| {
                             let summary = match &entry.kind {
                                 ClipboardKind::Text => entry.text.as_deref().unwrap_or("文本").chars().take(100).collect::<String>(),
@@ -702,7 +703,7 @@ impl eframe::App for DreamScreenshot {
                                 ClipboardKind::Unknown => "其他内容".into(),
                             };
                             ui.label(summary);
-                            if ui.small_button("复制").clicked() { self.copy_history_entry(entry); }
+                            if ui.small_button("复制").clicked() { self.copy_history_entry(&entry); }
                         });
                         ui.separator();
                     }
