@@ -23,11 +23,22 @@ pub struct DreamScreenshot {
     annotation_color: Option<[u8; 4]>,
     stroke_width: Option<i32>,
     annotation_text: String,
+    history_entries: Vec<crate::models::ClipboardEntry>,
 }
 
 impl DreamScreenshot {
     pub fn new(cx: &mut Context<Self>) -> Self {
-        Self { focus_handle: Some(cx.focus_handle()), ..Default::default() }
+        let mut app=Self { focus_handle: Some(cx.focus_handle()), ..Default::default() };
+        if let Err(error)=app.refresh_history() { app.status=format!("Clipboard history unavailable: {error:#}"); }
+        app
+    }
+
+    fn refresh_history(&mut self) -> anyhow::Result<()> {
+        let dir=Self::data_dir();
+        std::fs::create_dir_all(&dir)?;
+        let store=crate::db::HistoryStore::open(dir.join("history.sqlite3"))?;
+        self.history_entries=store.recent(50)?;
+        Ok(())
     }
 
 
@@ -345,7 +356,7 @@ impl Render for DreamScreenshot {
                         Ok(clip.capture(&store, dir.join("clipboard-images"))?.map(|e| format!("{:?}", e.kind)))
                     })();
                     this.status = match result {
-                        Ok(Some(kind)) => format!("Saved clipboard item: {kind}."),
+                        Ok(Some(kind)) => { let _=this.refresh_history(); format!("Saved clipboard item: {kind}.") },
                         Ok(None) => "Clipboard has no supported text/image.".into(),
                         Err(e) => format!("Clipboard error: {e:#}"),
                     };
@@ -365,6 +376,28 @@ impl Render for DreamScreenshot {
                     if self.ocr_text.is_empty() { "Run OCR to extract text from the active image.".to_string() }
                     else { self.ocr_text.clone() }
                 )))
+
+            .child(div().mx_4().p_3().rounded_lg().bg(rgb(0x222630)).flex().flex_col().gap_2()
+                .child(div().flex().items_center().justify_between()
+                    .child("Clipboard history (latest 50)")
+                    .child(action("刷新", "refresh-clipboard-history", cx.listener(|this,_,_,cx| {
+                        this.status=match this.refresh_history() {
+                            Ok(())=>format!("Loaded {} clipboard items.",this.history_entries.len()),
+                            Err(e)=>format!("History load failed: {e:#}"),
+                        };
+                        cx.notify();
+                    }))))
+                .children(self.history_entries.iter().map(|entry| {
+                    let label=match entry.kind {
+                        crate::models::ClipboardKind::Text => format!("文本 · {}", entry.text.as_deref().unwrap_or("").chars().take(100).collect::<String>().replace('\n'," ")),
+                        crate::models::ClipboardKind::Image => format!("图片 · {}", entry.image_path.as_deref().unwrap_or("")),
+                        crate::models::ClipboardKind::Html => "HTML 内容".to_string(),
+                        crate::models::ClipboardKind::Files => "文件列表".to_string(),
+                        crate::models::ClipboardKind::Unknown => "未知内容".to_string(),
+                    };
+                    div().px_2().py_1().text_sm().text_color(rgb(0xc6cad4))
+                        .child(format!("{} {}", if entry.pinned {"📌"} else {" "}, label))
+                })))
             .child(div().px_4().text_sm().text_color(rgb(0x9ba3b4)).child(self.status.clone()))
     }
 }
