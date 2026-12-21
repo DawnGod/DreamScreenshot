@@ -85,19 +85,39 @@ impl Render for DreamScreenshot {
             .child(div().px_4().text_color(rgb(0x9ba3b4))
                 .child("Windows 10 / 11 · Drag on the preview to select a crop region"))
             .child(div().px_4().flex().gap_3()
-                .child(action("Capture all displays", "capture-displays", cx.listener(|this, _, _, cx| {
-                    match crate::screenshot::capture_displays(Self::data_dir().join("captures")) {
-                        Ok(paths) => {
-                            this.last_capture = paths.first().cloned();
-                            this.cropped_capture = None;
-                            this.selection = None;
-                            this.ocr_text.clear();
-                            this.status = match this.last_capture.as_ref() {
-                                Some(path) => format!("Captured one display to {}. Cross-display selection is deferred.", path.display()),
-                                None => "No display capture was produced.".into(),
-                            };
+                .child(action("Capture region", "capture-region", cx.listener(|this, _, _, cx| {
+                    let result = (|| -> anyhow::Result<Option<PathBuf>> {
+                        let output_dir=Self::data_dir().join("captures");
+                        std::fs::create_dir_all(&output_dir)?;
+                        let raw=output_dir.join(format!("screen-{}.png",chrono::Utc::now().format("%Y%m%d-%H%M%S-%3f")));
+                        let captured=crate::screenshot::capture_primary_display(&raw)?;
+                        #[cfg(windows)]
+                        {
+                            let image=image::open(&captured)?;
+                            let width=i32::try_from(image.width())?;
+                            let height=i32::try_from(image.height())?;
+                            match crate::native_overlay::select_primary_display_region(width,height)? {
+                                Some(rect) => {
+                                    let crop=output_dir.join(format!("region-{}.png",chrono::Utc::now().format("%Y%m%d-%H%M%S-%3f")));
+                                    crate::screenshot::crop_region(captured,crate::models::Rect{x:rect.x,y:rect.y,width:rect.width,height:rect.height},&crop)?;
+                                    Ok(Some(crop))
+                                }
+                                None => Ok(None),
+                            }
                         }
-                        Err(e) => this.status = format!("Capture failed: {e:#}"),
+                        #[cfg(not(windows))]
+                        { Ok(Some(captured)) }
+                    })();
+                    match result {
+                        Ok(Some(path)) => {
+                            this.last_capture=Some(path.clone());
+                            this.cropped_capture=Some(path);
+                            this.selection=None;
+                            this.ocr_text.clear();
+                            this.status="Region captured. Run OCR or copy/save the image.".into();
+                        }
+                        Ok(None) => this.status="Screenshot selection cancelled.".into(),
+                        Err(e) => this.status=format!("Region capture failed: {e:#}"),
                     }
                     cx.notify();
                 })))
