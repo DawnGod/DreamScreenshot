@@ -40,6 +40,7 @@ pub fn apply(image: &mut DynamicImage, tool: Tool, rect: (u32,u32,u32,u32), styl
         Tool::Rectangle => draw_rect(rgba,x,y,w,h,color,stroke),
         Tool::Arrow => draw_arrow(rgba,(x,y),(x+w-1,y+h-1),color,stroke),
         Tool::Line => draw_line(rgba,(x as i32,y as i32),((x+w-1) as i32,(y+h-1) as i32),color,stroke),
+        Tool::Brush => anyhow::bail!("Use apply_brush to render freehand strokes"),
         Tool::Ellipse => draw_ellipse(rgba,x,y,w,h,color,stroke),
         Tool::Blur => {
             let crop=imageops::crop_imm(rgba,x,y,w,h).to_image();
@@ -56,17 +57,21 @@ pub fn apply(image: &mut DynamicImage, tool: Tool, rect: (u32,u32,u32,u32), styl
 
 /// Paint a freehand stroke using image-pixel coordinates.
 pub fn apply_brush(image: &mut DynamicImage, points: &[(u32,u32)], style: Style) -> Result<()> {
-    ensure!(points.len() >= 2, "A brush stroke needs at least two points");
+    ensure!(!points.is_empty(), "A brush stroke needs at least one point");
     let rgba = image.as_mut_rgba8().ok_or_else(|| anyhow::anyhow!("Unsupported image pixel format"))?;
     let color = Rgba(style.color);
     let width = style.stroke_width.clamp(1, 48);
-    for pair in points.windows(2) {
-        let (x0,y0) = (pair[0].0.min(i32::MAX as u32) as i32, pair[0].1.min(i32::MAX as u32) as i32);
-        let (x1,y1) = (pair[1].0.min(i32::MAX as u32) as i32, pair[1].1.min(i32::MAX as u32) as i32);
-        draw_line(rgba, (x0,y0), (x1,y1), color, width);
-    }
-    if points.len() == 2 {
-        put_thick(rgba, points[0].0 as i32, points[0].1 as i32, color, width);
+    if points.len() == 1 {
+        put_thick(rgba, points[0].0.min(i32::MAX as u32) as i32, points[0].1.min(i32::MAX as u32) as i32, color, width);
+    } else {
+        for pair in points.windows(2) {
+            let (x0,y0) = (pair[0].0.min(i32::MAX as u32) as i32, pair[0].1.min(i32::MAX as u32) as i32);
+            let (x1,y1) = (pair[1].0.min(i32::MAX as u32) as i32, pair[1].1.min(i32::MAX as u32) as i32);
+            draw_line(rgba, (x0,y0), (x1,y1), color, width);
+        }
+        put_thick(rgba, points[0].0.min(i32::MAX as u32) as i32, points[0].1.min(i32::MAX as u32) as i32, color, width);
+        let last = points[points.len()-1];
+        put_thick(rgba, last.0.min(i32::MAX as u32) as i32, last.1.min(i32::MAX as u32) as i32, color, width);
     }
     Ok(())
 }
@@ -217,6 +222,20 @@ fn pixelate(image:&mut RgbaImage,x:u32,y:u32,w:u32,h:u32,block:u32) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn brush_click_draws_a_dot() {
+        let mut image=DynamicImage::ImageRgba8(RgbaImage::from_pixel(32,32,Rgba([0,0,0,255])));
+        apply_brush(&mut image,&[(16,16)],Style::default()).unwrap();
+        assert_eq!(image.get_pixel(16,16),Rgba([255,70,70,255]));
+        assert_eq!(image.get_pixel(0,0),Rgba([0,0,0,255]));
+    }
+    #[test]
+    fn brush_stroke_connects_points() {
+        let mut image=DynamicImage::ImageRgba8(RgbaImage::from_pixel(32,32,Rgba([0,0,0,255])));
+        apply_brush(&mut image,&[(4,4),(16,16),(27,27)],Style::default()).unwrap();
+        assert_eq!(image.get_pixel(16,16),Rgba([255,70,70,255]));
+        assert_eq!(image.get_pixel(27,27),Rgba([255,70,70,255]));
+    }
     #[test]
     fn rectangle_annotation_changes_border_pixels() {
         let mut image=DynamicImage::ImageRgba8(RgbaImage::from_pixel(64,64,Rgba([0,0,0,255])));
