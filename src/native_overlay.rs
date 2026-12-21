@@ -8,13 +8,14 @@ use windows_sys::Win32::{
         Rectangle, SelectObject, HOLLOW_BRUSH, PAINTSTRUCT, PS_SOLID,
     },
     System::LibraryLoader::GetModuleHandleW,
+    UI::Input::KeyboardAndMouse::{VK_ESCAPE, VK_RETURN},
     UI::WindowsAndMessaging::{
         CreateWindowExW, DefWindowProcW, DispatchMessageW, GetMessageW, InvalidateRect,
         PostQuitMessage, RegisterClassW, ReleaseCapture, SetCapture, SetLayeredWindowAttributes,
         SetForegroundWindow, ShowWindow, TranslateMessage, CS_HREDRAW, CS_VREDRAW, MSG, SW_SHOW, WM_DESTROY,
         WM_KEYDOWN, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_PAINT, WM_ERASEBKGND,
         WNDCLASSW, WS_EX_LAYERED, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
-        LWA_ALPHA, VK_ESCAPE, VK_RETURN,
+        LWA_ALPHA,
     },
 };
 
