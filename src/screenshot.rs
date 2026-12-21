@@ -10,12 +10,12 @@ pub fn capture_displays(dir:impl AsRef<Path>)->Result<Vec<PathBuf>>{
     let mut paths=Vec::new();
     for(i,screen)in screens.iter().enumerate(){
         let image=screen.capture().context("Screen capture failed")?;
-        let path=dir.as_ref().join(format!("capture-{}-{i}.png",chrono::Utc::now().format("%Y%m%d-%H%M%S-%3f")));
+        let path=dir.as_ref().join(format!("display-{}-{i}.png",chrono::Utc::now().format("%Y%m%d-%H%M%S-%3f")));
         image.save(&path)?;paths.push(path);
     }
     Ok(paths)
 }
-/// Crops a saved display image using image-local pixel coordinates.
+/// Crops a saved image using image-local pixel coordinates.
 pub fn crop_region(source:impl AsRef<Path>,rect:Rect,output:impl AsRef<Path>)->Result<PathBuf>{
     anyhow::ensure!(rect.width>0&&rect.height>0,"Crop rectangle must be non-empty");
     let image=image::open(source.as_ref())?;let(w,h)=image.dimensions();
