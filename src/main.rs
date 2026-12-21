@@ -1,4 +1,4 @@
-mod app;
+mod app;\nmod annotation;
 mod clipboard;
 mod db;
 mod desktop;
