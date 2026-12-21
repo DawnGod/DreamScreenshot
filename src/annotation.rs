@@ -106,6 +106,7 @@ fn load_system_font() -> Result<fontdue::Font> {
     #[cfg(windows)]
     let candidates: &[&str]=&[
         r"C:\Windows\Fonts\msyh.ttc",
+        r"C:\Windows\Fonts\simhei.ttf",
         r"C:\Windows\Fonts\segoeui.ttf",
         r"C:\Windows\Fonts\arial.ttf",
     ];

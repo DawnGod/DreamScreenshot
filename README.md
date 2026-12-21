@@ -1,6 +1,6 @@
 # DreamScreenshot
 
-Windows-first local screenshot, OCR and clipboard utility built with Rust + egui/eframe and native Win32 APIs.
+Windows 10/11 本地截图、OCR 与剪贴板工具，使用 Rust、egui/eframe 和 Win32 API。
 
 ## Architecture
 - **UI:** egui/eframe native desktop window.
@@ -9,14 +9,14 @@ Windows-first local screenshot, OCR and clipboard utility built with Rust + egui
 - **Storage:** local application data directory; clipboard monitoring is opt-in.
 
 ## Current functionality
-- Capture the primary display and select a region using a native Windows overlay (toolbar or Ctrl+Shift+S global hotkey).
-- Preview screenshots with aspect ratio preserved and drag-select crop/annotation regions.
-- Open multiple screenshots in separate always-on-top, resizable pin windows; move it by its title bar, adjust opacity, scroll to zoom, and close each independently.
-- Raster annotations: rectangle, ellipse, line, arrow, blur and mosaic; Unicode text annotation.
-- Undo/redo image snapshots, copy image, Save As PNG/JPEG/WebP.
-- Local Tesseract OCR adapter (install Tesseract and language data separately).
-- SQLite clipboard history with search, copy/restore, pin/unpin, delete and clear-unpinned.
-- Optional clipboard polling for text and bitmap images, with 500 unpinned-entry retention.
+- 截取主显示器并通过原生选区层选择区域（工具栏或 Ctrl+Shift+S）。
+- 等比预览截图，拖动选择裁剪或标注区域。
+- 支持多张无边框置顶贴图；拖动图片移动，滚轮缩放，双击关闭。
+- 支持矩形、椭圆、直线、箭头、模糊、马赛克和文字标注。
+- 支持撤销、重做、复制图片，以及 PNG/JPEG/WebP 格式保存。
+- 本地 Tesseract OCR（需另行安装 Tesseract 及中文/英文/日文语言包）。
+- SQLite 剪贴板历史，支持搜索、恢复、固定、删除和清空。
+- 可选剪贴板监听，保存文本和图片，最多保留 500 条未固定记录。
 - Windows 10/11 primary-display workflow; multi-monitor composition is not part of this milestone.
 
 ## Build on Windows
