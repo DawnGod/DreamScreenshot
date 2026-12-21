@@ -22,7 +22,7 @@ impl ClipboardEntry {
         Self { id: Uuid::new_v4().to_string(), kind: ClipboardKind::Image, text: None, image_path: Some(path), created_at: Utc::now(), pinned: false }
     }
 }
-#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Rect { pub x: u32, pub y: u32, pub width: u32, pub height: u32 }
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub enum Annotation {
