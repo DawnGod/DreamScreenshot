@@ -397,7 +397,7 @@ impl Render for DreamScreenshot {
                         })();
                         this.status=match result { Ok(())=>"Cleared all unpinned clipboard items.".into(), Err(e)=>format!("Clear history failed: {e:#}") };
                         cx.notify();
-                    })))
+                    }))))
                 .children(self.history_entries.iter().map(|entry| {
                     let label=match &entry.kind {
                         crate::models::ClipboardKind::Text => format!("文本 · {}", entry.text.as_deref().unwrap_or("").chars().take(100).collect::<String>().replace('\n'," ")),
