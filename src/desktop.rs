@@ -64,7 +64,14 @@ pub fn capture_virtual_desktop(output: impl AsRef<Path>) -> Result<VirtualDeskto
     for (x, y, bitmap) in &captures {
         let offset_x = u32::try_from(i64::from(*x) - i64::from(min_x))?;
         let offset_y = u32::try_from(i64::from(*y) - i64::from(min_y))?;
-        imageops::overlay(&mut canvas, bitmap, i64::from(offset_x), i64::from(offset_y));
+        // screenshots currently depends on image 0.24 while this crate uses image 0.25.
+        // Rebuild the RGBA buffer from raw bytes to cross that crate-version boundary safely.
+        let compatible = RgbaImage::from_raw(
+            bitmap.width(),
+            bitmap.height(),
+            bitmap.as_raw().clone(),
+        ).context("Display capture returned an invalid RGBA buffer")?;
+        imageops::overlay(&mut canvas, &compatible, i64::from(offset_x), i64::from(offset_y));
     }
 
     let path = output.as_ref().to_path_buf();
