@@ -9,7 +9,7 @@ Windows-first local screenshot, OCR and clipboard utility built with Rust + egui
 - **Storage:** local application data directory; clipboard monitoring is opt-in.
 
 ## Current functionality
-- Capture the primary display and select a region using a native Windows overlay.
+- Capture the primary display and select a region using a native Windows overlay (toolbar or Ctrl+Shift+S global hotkey).
 - Preview screenshots with aspect ratio preserved and drag-select crop/annotation regions.
 - Raster annotations: rectangle, ellipse, line, arrow, blur and mosaic; Unicode text annotation.
 - Undo/redo image snapshots, copy image, Save As PNG/JPEG/WebP.

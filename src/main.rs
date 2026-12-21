@@ -5,6 +5,8 @@ mod db;
 mod models;
 #[cfg(windows)]
 mod native_overlay;
+#[cfg(windows)]
+mod hotkey;
 mod ocr;
 mod screenshot;
 mod selection;

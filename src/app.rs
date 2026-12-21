@@ -1,4 +1,6 @@
 use crate::{annotation::{self, Tool}, models::{ClipboardEntry, ClipboardKind}, selection::Selection};
+#[cfg(windows)]
+use crate::hotkey::GlobalHotkey;
 use eframe::egui;
 use std::{path::PathBuf, sync::{Arc, atomic::{AtomicBool, Ordering}}, time::{Duration, Instant}};
 
@@ -22,6 +24,8 @@ pub struct DreamScreenshot {
     monitor_enabled: bool,
     monitor_stop: Option<Arc<AtomicBool>>,
     last_history_refresh: Instant,
+    #[cfg(windows)]
+    hotkey: Option<GlobalHotkey>,
 }
 
 impl Default for DreamScreenshot {
@@ -32,6 +36,7 @@ impl Default for DreamScreenshot {
             cropped_capture: None,
             preview: None,
             selection: None,
+            image_size: [1.0, 1.0],
             preview_size: [1.0, 1.0],
             tool: Tool::Rectangle,
             annotation_color: [255, 70, 70, 255],
@@ -45,6 +50,8 @@ impl Default for DreamScreenshot {
             monitor_enabled: false,
             monitor_stop: None,
             last_history_refresh: Instant::now(),
+            #[cfg(windows)]
+            hotkey: None,
         }
     }
 }
@@ -53,6 +60,13 @@ impl DreamScreenshot {
     pub fn new(cc: &eframe::CreationContext<'_>) -> Self {
         let mut app = Self::default();
         app.refresh_history();
+        #[cfg(windows)]
+        {
+            match GlobalHotkey::start() {
+                Ok(hotkey) => app.hotkey = Some(hotkey),
+                Err(error) => app.status = format!("Global hotkey unavailable (Ctrl+Shift+S): {error:#}"),
+            }
+        }
         let mut style = (*cc.egui_ctx.style()).clone();
         style.visuals = egui::Visuals::dark();
         style.spacing.item_spacing = egui::vec2(8.0, 8.0);
@@ -368,6 +382,10 @@ impl DreamScreenshot {
 
 impl eframe::App for DreamScreenshot {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        #[cfg(windows)]
+        if self.hotkey.as_ref().is_some_and(GlobalHotkey::poll) {
+            self.capture_region(ctx);
+        }
         if self.monitor_enabled && self.last_history_refresh.elapsed() >= Duration::from_secs(2) {
             self.refresh_history();
             ctx.request_repaint_after(Duration::from_millis(700));
@@ -380,6 +398,8 @@ impl eframe::App for DreamScreenshot {
         egui::TopBottomPanel::top("toolbar").show(ctx, |ui| {
             ui.horizontal_wrapped(|ui| {
                 if ui.button("📷 Capture region").clicked() { self.capture_region(ctx); }
+                #[cfg(windows)]
+                ui.label("Ctrl+Shift+S");
                 if ui.button("Copy image").clicked() { self.copy_image(); }
                 if ui.button("Save as…").clicked() { self.save_as(); }
                 if ui.button("Run OCR").clicked() { self.run_ocr(); }
