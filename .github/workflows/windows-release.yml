@@ -1,10 +1,12 @@
 name: Windows Release
 
 on:
-  push:
-    branches:
-      - main
   workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag to publish after migration validation"
+        required: true
+        default: "v0.3.0"
 
 permissions:
   contents: write
@@ -14,25 +16,29 @@ jobs:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: main
       - name: Install stable Rust
         uses: dtolnay/rust-toolchain@stable
         with:
           targets: x86_64-pc-windows-msvc
       - name: Build release
         run: cargo build --release --target x86_64-pc-windows-msvc
+      - name: Test
+        run: cargo test --all-targets
       - name: Package executable and checksums
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force -Path dist | Out-Null
           Copy-Item target/x86_64-pc-windows-msvc/release/dream-screenshot.exe dist/
           Copy-Item README.md dist/
-          Get-FileHash dist/dream-screenshot.exe -Algorithm SHA256 | Format-List | Out-File dist/SHA256SUMS.txt
+          Get-FileHash dist/dream-screenshot.exe -Algorithm SHA256 | ForEach-Object { "$($_.Hash)  dream-screenshot.exe" } | Out-File -Encoding ascii dist/SHA256SUMS.txt
           Compress-Archive -Path dist/* -DestinationPath DreamScreenshot-Windows-x64.zip
-      - name: Publish GitHub Release
+      - name: Create release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v0.3.0
+          tag_name: ${{ inputs.tag }}
           target_commitish: main
-          name: DreamScreenshot v0.3.0
+          name: DreamScreenshot ${{ inputs.tag }}
           generate_release_notes: true
           files: DreamScreenshot-Windows-x64.zip
