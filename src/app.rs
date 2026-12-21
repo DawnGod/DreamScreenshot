@@ -26,6 +26,10 @@ pub struct DreamScreenshot {
 }
 
 impl DreamScreenshot {
+    pub fn new(cx: &mut Context<Self>) -> Self {
+        Self { focus_handle: Some(cx.focus_handle()), ..Default::default() }
+    }
+
 
     fn undo_action(&mut self, _: &Undo, _: &mut Window, cx: &mut Context<Self>) {
         if let Some(previous)=self.undo_stack.pop() {

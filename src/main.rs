@@ -26,7 +26,7 @@ fn main() {
         ]);
         let bounds = WindowBounds::Windowed(Bounds::centered(None, size(px(980.0), px(900.0)), cx));
         cx.open_window(WindowOptions { window_bounds: Some(bounds), ..Default::default() }, |_window, cx| {
-            cx.new(|cx| app::DreamScreenshot { focus_handle: Some(cx.focus_handle()), ..Default::default() })
+            cx.new(|cx| app::DreamScreenshot::new(cx))
         }).expect("failed to open DreamScreenshot main window");
     });
 }
