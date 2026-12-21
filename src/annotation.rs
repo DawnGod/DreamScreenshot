@@ -10,6 +10,7 @@ pub enum Tool {
     Ellipse,
     Line,
     Mosaic,
+    Text,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -45,8 +46,82 @@ pub fn apply(image: &mut DynamicImage, tool: Tool, rect: (u32,u32,u32,u32), styl
             imageops::replace(rgba,&blurred,x as i64,y as i64);
         }
         Tool::Mosaic => pixelate(rgba,x,y,w,h,style.mosaic_block.clamp(2,64)),
+        Tool::Text => anyhow::bail!("Use apply_text to render text annotations"),
     }
     Ok(())
+}
+
+
+/// Draw Unicode text inside the selected rectangle using a locally installed system font.
+pub fn apply_text(image: &mut DynamicImage, rect: (u32,u32,u32,u32), text: &str, color: [u8;4], font_size: f32) -> Result<()> {
+    let (x,y,w,h)=rect;
+    let (iw,ih)=image.dimensions();
+    ensure!(w>=8 && h>=8, "Select a larger text area");
+    ensure!(x<iw && y<ih, "Text area is outside the image");
+    ensure!(!text.trim().is_empty(), "Text annotation is empty");
+    let font=load_system_font()?;
+    let rgba=image.as_mut_rgba8().ok_or_else(||anyhow::anyhow!("Unsupported image pixel format"))?;
+    let size=font_size.clamp(10.0,96.0);
+    let line_height=(size*1.25).ceil() as i32;
+    let mut cursor_x=x as i32+4;
+    let mut baseline=y as i32+size.ceil() as i32+2;
+    let right=(x+w).min(iw) as i32-3;
+    let bottom=(y+h).min(ih) as i32;
+    for ch in text.chars() {
+        if ch=='\n' {
+            cursor_x=x as i32+4;
+            baseline+=line_height;
+            if baseline>bottom { break; }
+            continue;
+        }
+        let (metrics,bitmap)=font.rasterize(ch,size);
+        if cursor_x+metrics.advance_width.ceil() as i32>right && cursor_x>x as i32+4 {
+            cursor_x=x as i32+4;
+            baseline+=line_height;
+        }
+        if baseline>bottom { break; }
+        let top=baseline-metrics.ymin-metrics.height as i32;
+        for gy in 0..metrics.height {
+            for gx in 0..metrics.width {
+                let px=cursor_x+gx as i32+metrics.xmin;
+                let py=top+gy as i32;
+                if px<0 || py<0 || px>=iw as i32 || py>=ih as i32 || px>=right || py>=bottom { continue; }
+                let coverage=bitmap[gy*metrics.width+gx] as u16;
+                if coverage==0 { continue; }
+                let dst=rgba.get_pixel_mut(px as u32,py as u32);
+                let alpha=(coverage*color[3] as u16/255) as u32;
+                let inv=255-alpha;
+                for c in 0..3 {
+                    dst.0[c]=((color[c] as u32*alpha+dst.0[c] as u32*inv)/255) as u8;
+                }
+                dst.0[3]=255;
+            }
+        }
+        cursor_x+=metrics.advance_width.ceil() as i32;
+    }
+    Ok(())
+}
+
+fn load_system_font() -> Result<fontdue::Font> {
+    #[cfg(windows)]
+    let candidates: &[&str]=&[
+        r"C:\Windows\Fonts\msyh.ttc",
+        r"C:\Windows\Fonts\segoeui.ttf",
+        r"C:\Windows\Fonts\arial.ttf",
+    ];
+    #[cfg(not(windows))]
+    let candidates: &[&str]=&[
+        "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+        "/usr/share/fonts/truetype/liberation2/LiberationSans-Regular.ttf",
+    ];
+    for path in candidates {
+        if let Ok(bytes)=std::fs::read(path) {
+            if let Ok(font)=fontdue::Font::from_bytes(bytes,fontdue::FontSettings::default()) {
+                return Ok(font);
+            }
+        }
+    }
+    anyhow::bail!("No supported system font found for text annotation")
 }
 
 fn put_thick(image:&mut RgbaImage,x:i32,y:i32,color:Rgba<u8>,width:i32) {

@@ -19,6 +19,7 @@ pub struct DreamScreenshot {
     redo_stack: Vec<PathBuf>,
     annotation_color: Option<[u8; 4]>,
     stroke_width: Option<i32>,
+    annotation_text: String,
 }
 
 impl DreamScreenshot {
@@ -131,6 +132,7 @@ impl Render for DreamScreenshot {
                 .child(action("椭圆", "tool-ellipse", cx.listener(|this,_,_,cx| { this.tool=Tool::Ellipse; this.status="Ellipse tool selected.".into(); cx.notify(); })))
                 .child(action("直线", "tool-line", cx.listener(|this,_,_,cx| { this.tool=Tool::Line; this.status="Line tool selected.".into(); cx.notify(); })))
                 .child(action("马赛克", "tool-mosaic", cx.listener(|this,_,_,cx| { this.tool=Tool::Mosaic; this.status="Mosaic tool selected.".into(); cx.notify(); })))
+                .child(action("文字", "tool-text", cx.listener(|this,_,_,cx| { this.tool=Tool::Text; this.status="Text tool selected. Load text from clipboard, select an area, then apply.".into(); cx.notify(); })))
                 .child(action("模糊", "tool-blur", cx.listener(|this,_,_,cx| { this.tool=Tool::Blur; this.status="Blur tool selected.".into(); cx.notify(); })))
                 .child(action("红色", "color-red", cx.listener(|this,_,_,cx| { this.annotation_color=Some([255,70,70,255]); this.status="Annotation color: red".into(); cx.notify(); })))
                 .child(action("蓝色", "color-blue", cx.listener(|this,_,_,cx| { this.annotation_color=Some([0,160,255,255]); this.status="Annotation color: blue".into(); cx.notify(); })))
@@ -139,6 +141,13 @@ impl Render for DreamScreenshot {
                 .child(action("细", "stroke-thin", cx.listener(|this,_,_,cx| { this.stroke_width=Some(2); this.status="Stroke width: 2 px".into(); cx.notify(); })))
                 .child(action("中", "stroke-medium", cx.listener(|this,_,_,cx| { this.stroke_width=Some(4); this.status="Stroke width: 4 px".into(); cx.notify(); })))
                 .child(action("粗", "stroke-thick", cx.listener(|this,_,_,cx| { this.stroke_width=Some(8); this.status="Stroke width: 8 px".into(); cx.notify(); })))
+                .child(action("读取剪贴板文字", "load-annotation-text", cx.listener(|this,_,_,cx| {
+                    this.annotation_text=match arboard::Clipboard::new().and_then(|mut c| c.get_text()) {
+                        Ok(text) => { this.status=format!("Loaded {} characters from clipboard.",text.chars().count()); text }
+                        Err(e) => { this.status=format!("Clipboard text unavailable: {e}"); this.annotation_text.clone() }
+                    };
+                    cx.notify();
+                })))
                 .child(action("应用标注", "apply-annotation", cx.listener(|this,_,_,cx| {
                     let result=(|| -> anyhow::Result<PathBuf> {
                         let source=this.active_image().ok_or_else(||anyhow::anyhow!("Capture a region first"))?;
@@ -146,11 +155,17 @@ impl Render for DreamScreenshot {
                         let image=image::open(&source)?;
                         let rect=s.to_image_rect(PREVIEW_WIDTH,PREVIEW_HEIGHT,image.width(),image.height()).ok_or_else(||anyhow::anyhow!("Selection is too small"))?;
                         let mut edited=image;
-                        crate::annotation::apply(&mut edited,this.tool,(rect.x,rect.y,rect.width,rect.height),crate::annotation::Style {
-                            color:this.annotation_color.unwrap_or([255,70,70,255]),
-                            stroke_width:this.stroke_width.unwrap_or(3),
-                            ..Default::default()
-                        })?;
+                        let bounds=(rect.x,rect.y,rect.width,rect.height);
+                        let color=this.annotation_color.unwrap_or([255,70,70,255]);
+                        if this.tool==Tool::Text {
+                            crate::annotation::apply_text(&mut edited,bounds,&this.annotation_text,color,28.0)?;
+                        } else {
+                            crate::annotation::apply(&mut edited,this.tool,bounds,crate::annotation::Style {
+                                color,
+                                stroke_width:this.stroke_width.unwrap_or(3),
+                                ..Default::default()
+                            })?;
+                        }
                         let dir=Self::data_dir().join("captures"); std::fs::create_dir_all(&dir)?;
                         let path=dir.join(format!("annotated-{}.png",chrono::Utc::now().format("%Y%m%d-%H%M%S-%3f")));
                         edited.save(&path)?; Ok(path)
@@ -297,6 +312,13 @@ impl Render for DreamScreenshot {
             .child(div().px_4().text_sm().text_color(rgb(0x9ba3b4)).child(path_label))
             .child(div().mx_4().p_3().rounded_lg().bg(rgb(0x222630)).flex().flex_col().gap_2()
                 .child("OCR result")
+                .child(action("复制 OCR 文字", "copy-ocr-text", cx.listener(|this,_,_,cx| {
+                    this.status=match arboard::Clipboard::new().and_then(|mut c| c.set_text(this.ocr_text.clone())) {
+                        Ok(()) => "OCR text copied to clipboard.".into(),
+                        Err(e) => format!("Copy OCR text failed: {e}"),
+                    };
+                    cx.notify();
+                })))
                 .child(div().text_sm().text_color(rgb(0xc6cad4)).child(
                     if self.ocr_text.is_empty() { "Run OCR to extract text from the active image.".to_string() }
                     else { self.ocr_text.clone() }
