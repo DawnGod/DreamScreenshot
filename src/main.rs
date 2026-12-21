@@ -1,6 +1,7 @@
 mod app;
 mod clipboard;
 mod db;
+mod desktop;
 mod models;
 mod ocr;
 mod screenshot;
