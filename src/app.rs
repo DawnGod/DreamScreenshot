@@ -86,13 +86,13 @@ impl Render for DreamScreenshot {
                 .child("Windows 10 / 11 · Drag on the preview to select a crop region"))
             .child(div().px_4().flex().gap_3()
                 .child(action("Capture all displays", "capture-displays", cx.listener(|this, _, _, cx| {
-                    match crate::screenshot::capture_displays(Self::data_dir().join("captures")) {
-                        Ok(paths) => {
-                            this.last_capture = paths.first().cloned();
+                    match crate::desktop::capture_virtual_desktop(Self::data_dir().join("captures").join(format!("desktop-{}.png", chrono::Utc::now().format("%Y%m%d-%H%M%S-%3f")))) {
+                        Ok(capture) => {
+                            this.last_capture = Some(capture.path);
                             this.cropped_capture = None;
                             this.selection = None;
                             this.ocr_text.clear();
-                            this.status = format!("Captured {} display(s). Drag on the preview to select.", paths.len());
+                            this.status = format!("Captured {} display(s) · virtual desktop {}×{} at ({}, {}).", capture.display_count, capture.bounds.width, capture.bounds.height, capture.bounds.left, capture.bounds.top);
                         }
                         Err(e) => this.status = format!("Capture failed: {e:#}"),
                     }
