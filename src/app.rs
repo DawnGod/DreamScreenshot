@@ -398,7 +398,7 @@ impl Render for DreamScreenshot {
                         this.status=match result { Ok(())=>"Cleared all unpinned clipboard items.".into(), Err(e)=>format!("Clear history failed: {e:#}") };
                         cx.notify();
                     }))))
-                .children(self.history_entries.iter().map(|entry| {
+                .children(self.history_entries.iter().enumerate().map(|(index,entry)| {
                     let label=match &entry.kind {
                         crate::models::ClipboardKind::Text => format!("文本 · {}", entry.text.as_deref().unwrap_or("").chars().take(100).collect::<String>().replace('\n'," ")),
                         crate::models::ClipboardKind::Image => "图片".to_string(),
@@ -409,8 +409,8 @@ impl Render for DreamScreenshot {
                     let copy_entry=entry.clone();
                     let pin_id=entry.id.clone();
                     let delete_id=entry.id.clone();
-                    div().id(entry.id.clone()).px_2().py_2().flex().gap_2().items_center()
-                        .child(div().flex_1().text_sm().text_color(rgb(0xc6cad4))
+                    div().id(("history-entry", index)).px_2().py_2().flex().gap_2().items_center()
+                        .child(div().id(("history-copy", index)).flex_1().text_sm().text_color(rgb(0xc6cad4))
                             .child(format!("{} {}", if entry.pinned {"📌"} else {" "}, label))
                             .on_click(cx.listener(move |this,_,_,cx| {
                                 let result=(|| -> anyhow::Result<()> {
@@ -433,7 +433,7 @@ impl Render for DreamScreenshot {
                                 };
                                 cx.notify();
                             })))
-                        .child(div().id(format!("history-pin-{}",entry.id)).px_2().py_1().rounded_md().bg(rgb(0x303746))
+                        .child(div().id(("history-pin", index)).px_2().py_1().rounded_md().bg(rgb(0x303746))
                             .text_sm().child(if entry.pinned {"取消置顶"} else {"置顶"})
                             .on_click(cx.listener(move |this,_,_,cx| {
                                 let result=(|| -> anyhow::Result<()> {
@@ -447,7 +447,7 @@ impl Render for DreamScreenshot {
                                 this.status=match result {Ok(())=>"Clipboard item pin updated.".into(),Err(e)=>format!("Pin update failed: {e:#}")};
                                 cx.notify();
                             })))
-                        .child(div().id(format!("history-delete-{}",entry.id)).px_2().py_1().rounded_md().bg(rgb(0x493039))
+                        .child(div().id(("history-delete", index)).px_2().py_1().rounded_md().bg(rgb(0x493039))
                             .text_sm().child("删除")
                             .on_click(cx.listener(move |this,_,_,cx| {
                                 let result=(|| -> anyhow::Result<()> {
