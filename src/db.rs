@@ -17,7 +17,9 @@ impl HistoryStore {
     }
     pub fn insert(&self,e:&ClipboardEntry)->Result<()> {
         self.connection.execute("INSERT OR REPLACE INTO clipboard_history(id,kind,text_content,image_path,created_at,pinned) VALUES(?1,?2,?3,?4,?5,?6)",
-          params![e.id,e.kind.as_str(),e.text,e.image_path,e.created_at.to_rfc3339(),e.pinned as i32])?; Ok(())
+          params![e.id,e.kind.as_str(),e.text,e.image_path,e.created_at.to_rfc3339(),e.pinned as i32])?;
+        self.prune_unpinned(500)?;
+        Ok(())
     }
     pub fn recent(&self,limit:usize)->Result<Vec<ClipboardEntry>> {
         let mut s=self.connection.prepare("SELECT id,kind,text_content,image_path,created_at,pinned FROM clipboard_history ORDER BY pinned DESC,created_at DESC LIMIT ?1")?;
@@ -46,4 +48,9 @@ impl HistoryStore {
     pub fn set_pinned(&self,id:&str,pinned:bool)->Result<()> {self.connection.execute("UPDATE clipboard_history SET pinned=?1 WHERE id=?2",params![pinned as i32,id])?;Ok(())}
     pub fn delete(&self,id:&str)->Result<()> {self.connection.execute("DELETE FROM clipboard_history WHERE id=?1",[id])?;Ok(())}
     pub fn clear_unpinned(&self)->Result<()> {self.connection.execute("DELETE FROM clipboard_history WHERE pinned=0",[])?;Ok(())}
+    /// Keep the newest unpinned entries; pinned entries are never removed by retention.
+    pub fn prune_unpinned(&self,max_entries:usize)->Result<usize> {
+        let removed=self.connection.execute("DELETE FROM clipboard_history WHERE pinned=0 AND id NOT IN (SELECT id FROM clipboard_history WHERE pinned=0 ORDER BY created_at DESC LIMIT ?1)",[max_entries.min(100_000) as i64])?;
+        Ok(removed)
+    }
 }
