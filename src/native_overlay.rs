@@ -5,10 +5,10 @@ use windows_sys::Win32::{
     Foundation::{HWND, LPARAM, LRESULT, WPARAM},
     Graphics::Gdi::{
         BeginPaint, CreatePen, CreateSolidBrush, DeleteObject, EndPaint, FillRect, GetStockObject,
-        InvalidateRect, Rectangle, SelectObject, HOLLOW_BRUSH, PAINTSTRUCT, PS_SOLID,
+        Rectangle, SelectObject, HOLLOW_BRUSH, PAINTSTRUCT, PS_SOLID,
     },
     System::LibraryLoader::GetModuleHandleW,
-    UI::Input::KeyboardAndMouse::{ReleaseCapture, SetCapture, VK_ESCAPE, VK_RETURN},
+    UI::Input::KeyboardAndMouse::{InvalidateRect, ReleaseCapture, SetCapture, VK_ESCAPE, VK_RETURN},
     UI::WindowsAndMessaging::{
         CreateWindowExW, DefWindowProcW, DispatchMessageW, GetMessageW,
         PostQuitMessage, RegisterClassW, SetLayeredWindowAttributes,
