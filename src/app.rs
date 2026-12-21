@@ -388,7 +388,7 @@ impl Render for DreamScreenshot {
                         cx.notify();
                     }))))
                 .children(self.history_entries.iter().map(|entry| {
-                    let label=match entry.kind {
+                    let label=match &entry.kind {
                         crate::models::ClipboardKind::Text => format!("文本 · {}", entry.text.as_deref().unwrap_or("").chars().take(100).collect::<String>().replace('\n'," ")),
                         crate::models::ClipboardKind::Image => format!("图片 · {}", entry.image_path.as_deref().unwrap_or("")),
                         crate::models::ClipboardKind::Html => "HTML 内容".to_string(),
