@@ -58,7 +58,7 @@ impl Render for DreamScreenshot {
                     .when_some(selection_box, |this, selection| this.child(selection))
                     .on_mouse_down(MouseButton::Left, cx.listener(|this, event: &gpui::MouseDownEvent, _, cx| {
                         if this.active_image().is_some() {
-                            this.selection = Some(Selection::new(event.position.x.0, event.position.y.0));
+                            this.selection = Some(Selection::new(f32::from(event.position.x), f32::from(event.position.y)));
                             this.dragging = true;
                             cx.notify();
                         }
@@ -66,7 +66,7 @@ impl Render for DreamScreenshot {
                     .on_mouse_move(cx.listener(|this, event: &gpui::MouseMoveEvent, _, cx| {
                         if this.dragging {
                             if let Some(selection) = this.selection.as_mut() {
-                                selection.update(event.position.x.0, event.position.y.0);
+                                selection.update(f32::from(event.position.x), f32::from(event.position.y));
                             }
                             cx.notify();
                         }
