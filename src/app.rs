@@ -1,6 +1,7 @@
 use gpui::{div, img, prelude::*, px, rgb, Context, MouseButton, Render, Window};
 use std::path::PathBuf;
-use crate::selection::Selection;\nuse crate::annotation::Tool;
+use crate::selection::Selection;
+use crate::annotation::Tool;
 
 const PREVIEW_WIDTH: f32 = 900.0;
 const PREVIEW_HEIGHT: f32 = 520.0;
@@ -12,7 +13,9 @@ pub struct DreamScreenshot {
     cropped_capture: Option<PathBuf>,
     ocr_text: String,
     selection: Option<Selection>,
-    dragging: bool,\n    tool: Tool,\n    undo_image: Option<PathBuf>,
+    dragging: bool,
+    tool: Tool,
+    undo_image: Option<PathBuf>,
 }
 
 impl DreamScreenshot {
