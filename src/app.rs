@@ -24,6 +24,7 @@ pub struct DreamScreenshot {
     stroke_width: Option<i32>,
     annotation_text: String,
     history_entries: Vec<crate::models::ClipboardEntry>,
+    history_query: String,
 }
 
 impl DreamScreenshot {
@@ -37,7 +38,11 @@ impl DreamScreenshot {
         let dir=Self::data_dir();
         std::fs::create_dir_all(&dir)?;
         let store=crate::db::HistoryStore::open(dir.join("history.sqlite3"))?;
-        self.history_entries=store.recent(50)?;
+        self.history_entries=if self.history_query.trim().is_empty() {
+            store.recent(50)?
+        } else {
+            store.search_text(self.history_query.trim(),50)?
+        };
         Ok(())
     }
 
@@ -384,6 +389,28 @@ impl Render for DreamScreenshot {
                         this.status=match this.refresh_history() {
                             Ok(())=>format!("Loaded {} clipboard items.",this.history_entries.len()),
                             Err(e)=>format!("History load failed: {e:#}"),
+                        };
+                        cx.notify();
+                    })))
+                    .child(action("按剪贴板关键词搜索", "search-history-from-clipboard", cx.listener(|this,_,_,cx| {
+                        let result=(|| -> anyhow::Result<()> {
+                            let query=arboard::Clipboard::new()?.get_text()?;
+                            if query.trim().is_empty() { anyhow::bail!("Clipboard text is empty"); }
+                            this.history_query=query.chars().take(128).collect();
+                            this.refresh_history()?;
+                            Ok(())
+                        })();
+                        this.status=match result {
+                            Ok(())=>format!("Search results for: {}",this.history_query.chars().take(40).collect::<String>()),
+                            Err(e)=>format!("History search failed: {e:#}"),
+                        };
+                        cx.notify();
+                    })))
+                    .child(action("清除搜索", "clear-history-search", cx.listener(|this,_,_,cx| {
+                        this.history_query.clear();
+                        this.status=match this.refresh_history() {
+                            Ok(())=>"History search cleared.".into(),
+                            Err(e)=>format!("History refresh failed: {e:#}"),
                         };
                         cx.notify();
                     })))

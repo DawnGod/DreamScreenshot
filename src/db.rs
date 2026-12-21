@@ -32,7 +32,14 @@ impl HistoryStore {
         let mut s=self.connection.prepare("SELECT id,kind,text_content,image_path,created_at,pinned FROM clipboard_history WHERE text_content LIKE ?1 ESCAPE '\\' ORDER BY pinned DESC,created_at DESC LIMIT ?2")?;
         let rows=s.query_map(params![pattern,limit.min(1000) as i64],|r|{
             let k:String=r.get(1)?; let d:String=r.get(4)?;
-            Ok(ClipboardEntry{id:r.get(0)?,kind:if k=="image"{ClipboardKind::Image}else{ClipboardKind::Text},text:r.get(2)?,image_path:r.get(3)?,created_at:chrono::DateTime::parse_from_rfc3339(&d).map(|v|v.with_timezone(&chrono::Utc)).unwrap_or_else(|_|chrono::Utc::now()),pinned:r.get::<_,i32>(5)?!=0})
+            let kind=match k.as_str() {
+                "text"=>ClipboardKind::Text,
+                "image"=>ClipboardKind::Image,
+                "html"=>ClipboardKind::Html,
+                "files"=>ClipboardKind::Files,
+                _=>ClipboardKind::Unknown,
+            };
+            Ok(ClipboardEntry{id:r.get(0)?,kind,text:r.get(2)?,image_path:r.get(3)?,created_at:chrono::DateTime::parse_from_rfc3339(&d).map(|v|v.with_timezone(&chrono::Utc)).unwrap_or_else(|_|chrono::Utc::now()),pinned:r.get::<_,i32>(5)?!=0})
         })?;
         Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
     }
