@@ -2,7 +2,7 @@ use crate::{annotation::{self, Tool}, models::{ClipboardEntry, ClipboardKind}, s
 #[cfg(windows)]
 use crate::hotkey::GlobalHotkey;
 use eframe::egui;
-use std::{path::PathBuf, sync::{Arc, atomic::{AtomicBool, AtomicU64, Ordering}, Mutex}, time::{Duration, Instant}};
+use std::{path::PathBuf, sync::{mpsc::{self, Receiver, TryRecvError}, Arc, atomic::{AtomicBool, AtomicU64, Ordering}, Mutex}, time::{Duration, Instant}};
 
 static NEXT_PIN_ID: AtomicU64 = AtomicU64::new(1);
 
@@ -28,6 +28,8 @@ pub struct DreamScreenshot {
     stroke_width: i32,
     annotation_text: String,
     ocr_text: String,
+    ocr_result_rx: Option<Receiver<Result<String, String>>>,
+    ocr_running: bool,
     undo_stack: Vec<PathBuf>,
     redo_stack: Vec<PathBuf>,
     history_entries: Vec<ClipboardEntry>,
@@ -56,6 +58,8 @@ impl Default for DreamScreenshot {
             stroke_width: 3,
             annotation_text: String::new(),
             ocr_text: String::new(),
+            ocr_result_rx: None,
+            ocr_running: false,
             undo_stack: Vec::new(),
             redo_stack: Vec::new(),
             history_entries: Vec::new(),
@@ -230,7 +234,7 @@ impl DreamScreenshot {
                     Err(error) => self.status = format!("预览加载失败： {error:#}"),
                 }
             }
-            Ok(None) => self.status = "Screenshot selection cancelled.".into(),
+            Ok(None) => self.status = "已取消截图。".into(),
             Err(error) => self.status = format!("截图失败： {error:#}"),
         }
     }
@@ -343,7 +347,7 @@ impl DreamScreenshot {
                 .set_file_name("screenshot.png")
                 .add_filter("PNG 图片", &["png"])
                 .add_filter("JPEG 图片", &["jpg", "jpeg"])
-                .add_filter("WebP image", &["webp"])
+                .add_filter("WebP 图片", &["webp"])
                 .save_file() else { return Ok(None); };
             let format = match path.extension().and_then(|v| v.to_str()).unwrap_or("").to_ascii_lowercase().as_str() {
                 "jpg" | "jpeg" => image::ImageFormat::Jpeg,
@@ -364,12 +368,32 @@ impl DreamScreenshot {
     }
 
     fn run_ocr(&mut self) {
-        let result = self.active_image().ok_or_else(|| anyhow::anyhow!("请先截图"))
-            .and_then(|path| crate::ocr::recognize(path, "eng+jpn+chi_sim"));
-        self.status = match result {
-            Ok(text) => { self.ocr_text = text; "文字识别完成。".into() }
-            Err(error) => format!("文字识别失败： {error:#}"),
+        if self.ocr_running {
+            self.status = "文字识别正在进行，请稍候。".into();
+            return;
+        }
+        let Some(path) = self.active_image() else {
+            self.status = "请先截图，再识别文字。".into();
+            return;
         };
+        let (tx, rx) = mpsc::channel();
+        let worker = std::thread::Builder::new()
+            .name("dream-screenshot-ocr".into())
+            .spawn(move || {
+                let result = crate::ocr::recognize(path, "eng+jpn+chi_sim")
+                    .map_err(|error| format!("{error:#}"));
+                let _ = tx.send(result);
+            });
+        match worker {
+            Ok(_) => {
+                self.ocr_result_rx = Some(rx);
+                self.ocr_running = true;
+                self.status = "正在后台识别文字，窗口可以继续使用……".into();
+            }
+            Err(error) => {
+                self.status = format!("无法启动 OCR 后台任务： {error}");
+            }
+        }
     }
 
     fn copy_history_entry(&mut self, entry: &ClipboardEntry) {
@@ -461,6 +485,25 @@ impl DreamScreenshot {
 impl eframe::App for DreamScreenshot {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         self.show_pinned_viewports(ctx);
+        let ocr_result = self.ocr_result_rx.as_ref().and_then(|rx| match rx.try_recv() {
+            Ok(result) => Some(Some(result)),
+            Err(TryRecvError::Disconnected) => Some(None),
+            Err(TryRecvError::Empty) => None,
+        });
+        if let Some(result) = ocr_result {
+            self.ocr_result_rx = None;
+            self.ocr_running = false;
+            match result {
+                Some(Ok(text)) => {
+                    self.ocr_text = text;
+                    self.status = "文字识别完成。".into();
+                }
+                Some(Err(error)) => self.status = format!("文字识别失败： {error}"),
+                None => self.status = "OCR 后台任务意外退出，请重试。".into(),
+            }
+        } else if self.ocr_running {
+            ctx.request_repaint_after(Duration::from_millis(100));
+        }
         #[cfg(windows)]
         if self.hotkey.as_ref().is_some_and(GlobalHotkey::poll) {
             self.capture_region(ctx);
@@ -561,8 +604,8 @@ impl eframe::App for DreamScreenshot {
                             ClipboardKind::Text => entry.text.as_deref().unwrap_or("").chars().take(120).collect::<String>(),
                             ClipboardKind::Image => "图片".into(),
                             ClipboardKind::Html => "网页内容".into(),
-                            ClipboardKind::文件 => "文件".into(),
-                            ClipboardKind::未知格式 => "未知格式".into(),
+                            ClipboardKind::Files => "文件".into(),
+                            ClipboardKind::Unknown => "未知格式".into(),
                         };
                         ui.label(if entry.pinned { format!("📌 {summary}") } else { summary });
                         ui.horizontal(|ui| {
