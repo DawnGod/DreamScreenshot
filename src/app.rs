@@ -449,7 +449,7 @@ impl Render for DreamScreenshot {
                                 this.status=match result {Ok(())=>"Clipboard item deleted.".into(),Err(e)=>format!("Delete failed: {e:#}")};
                                 cx.notify();
                             })))
-                }))
+                })))
             .child(div().px_4().text_sm().text_color(rgb(0x9ba3b4)).child(self.status.clone()))
     }
 }
