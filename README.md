@@ -41,3 +41,15 @@ Next: text annotation with Windows font fallback, native Save As dialog and glob
 
 ## Privacy
 Clipboard history may contain sensitive content. Background monitoring is not enabled. Add pause/resume, process exclusions, retention limits and clear-history controls before shipping an always-on watcher. OCR runs locally and does not upload images.
+
+
+## Release candidate additions
+- Optional clipboard monitoring can be started/stopped from the history panel. It polls every 700 ms, stores changed text and bitmap images locally, and is disabled by default.
+- Automatic retention keeps the newest 500 unpinned history entries; pinned entries are excluded from pruning.
+- Image history rows show local thumbnails.
+- Monitoring currently captures text and bitmap images only. HTML fragments and file-drop lists are not captured/restored yet.
+- The monitor is polling-based, not a native AddClipboardFormatListener message window. Clipboard monitoring should remain opt-in because clipboard data can be sensitive.
+- History search currently has a clipboard-keyword action; a dedicated editable search field remains outstanding.
+
+## Windows release build
+Push a version tag such as v0.3.0 to trigger the Windows x64 release workflow. It builds the MSVC executable and publishes a GitHub Release with the executable ZIP and SHA-256 checksum. Tesseract OCR remains an external prerequisite and is not bundled.

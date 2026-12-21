@@ -54,3 +54,41 @@ impl HistoryStore {
         Ok(removed)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::models::ClipboardEntry;
+
+    #[test]
+    fn retention_keeps_pinned_and_limits_unpinned_rows() {
+        let path=std::env::temp_dir().join(format!("dream-screenshot-{}.sqlite3",uuid::Uuid::new_v4()));
+        let store=HistoryStore::open(&path).unwrap();
+        let mut pinned=ClipboardEntry::text("keep pinned".into());
+        pinned.pinned=true;
+        store.insert(&pinned).unwrap();
+        for i in 0..5 {
+            let entry=ClipboardEntry::text(format!("item {i}"));
+            store.insert(&entry).unwrap();
+        }
+        store.prune_unpinned(2).unwrap();
+        let entries=store.recent(20).unwrap();
+        assert!(entries.iter().any(|entry| entry.id==pinned.id && entry.pinned));
+        assert_eq!(entries.iter().filter(|entry| !entry.pinned).count(),2);
+        drop(store);
+        let _=std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn search_preserves_clipboard_kinds() {
+        let path=std::env::temp_dir().join(format!("dream-screenshot-{}.sqlite3",uuid::Uuid::new_v4()));
+        let store=HistoryStore::open(&path).unwrap();
+        let entry=ClipboardEntry::text("searchable phrase".into());
+        store.insert(&entry).unwrap();
+        let results=store.search_text("searchable",10).unwrap();
+        assert_eq!(results.len(),1);
+        assert!(matches!(results[0].kind,ClipboardKind::Text));
+        drop(store);
+        let _=std::fs::remove_file(&path);
+    }
+}
