@@ -8,6 +8,7 @@ pub struct DreamScreenshot {
     cropped_capture: Option<PathBuf>,
     preview: Option<egui::TextureHandle>,
     selection: Option<Selection>,
+    image_size: [f32; 2],
     preview_size: [f32; 2],
     tool: Tool,
     annotation_color: [u8; 4],
@@ -75,7 +76,7 @@ impl DreamScreenshot {
         let size = [rgba.width() as usize, rgba.height() as usize];
         let pixels = egui::ColorImage::from_rgba_unmultiplied(size, rgba.as_raw());
         self.preview = Some(ctx.load_texture("screenshot-preview", pixels, egui::TextureOptions::LINEAR));
-        self.preview_size = [size[0] as f32, size[1] as f32];
+        self.image_size = [size[0] as f32, size[1] as f32];
         self.last_capture = Some(path.clone());
         self.cropped_capture = Some(path);
         self.selection = None;
@@ -326,7 +327,7 @@ impl DreamScreenshot {
             return;
         };
         let available = ui.available_size().max(egui::vec2(200.0, 160.0));
-        let source = egui::vec2(self.preview_size[0], self.preview_size[1]);
+        let source = egui::vec2(self.image_size[0], self.image_size[1]);
         let scale = (available.x / source.x).min(available.y / source.y).min(1.0).max(0.05);
         let size = source * scale;
         let (rect, response) = ui.allocate_exact_size(size, egui::Sense::click_and_drag());
@@ -427,17 +428,6 @@ impl eframe::App for DreamScreenshot {
             }
         });
 
-        egui::CentralPanel::default().show(ctx, |ui| {
-            ui.heading("DreamScreenshot");
-            ui.label("Windows 10 / 11 · primary display capture");
-            ui.separator();
-            egui::ScrollArea::both().auto_shrink([false, false]).show(ui, |ui| {
-                self.draw_preview(ui);
-            });
-            ui.separator();
-            ui.label(&self.status);
-        });
-
         egui::SidePanel::right("history").resizable(true).default_width(280.0).show(ctx, |ui| {
             ui.horizontal(|ui| {
                 ui.heading("Clipboard history");
@@ -491,6 +481,17 @@ impl eframe::App for DreamScreenshot {
                 }
             });
         });
+        egui::CentralPanel::default().show(ctx, |ui| {
+            ui.heading("DreamScreenshot");
+            ui.label("Windows 10 / 11 · primary display capture");
+            ui.separator();
+            egui::ScrollArea::both().auto_shrink([false, false]).show(ui, |ui| {
+                self.draw_preview(ui);
+            });
+            ui.separator();
+            ui.label(&self.status);
+        });
+
     }
 }
 
