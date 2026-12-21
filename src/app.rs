@@ -40,6 +40,7 @@ pub struct DreamScreenshot {
     pinned_images: Vec<PinnedImage>,
     history_open: bool,
     options_open: bool,
+    editor_session: Option<Arc<Mutex<crate::editor::EditorSession>>>,
     #[cfg(windows)]
     hotkey: Option<GlobalHotkey>,
 }
@@ -57,6 +58,7 @@ impl Default for DreamScreenshot {
             pinned_images: Vec::new(),
             history_open: false,
             options_open: false,
+            editor_session: None,
             tool: Tool::Rectangle,
             annotation_color: [255, 70, 70, 255],
             stroke_width: 3,
@@ -149,6 +151,42 @@ impl DreamScreenshot {
         self.cropped_capture = Some(path);
         self.selection = None;
         Ok(())
+    }
+
+    fn open_capture_editor(&mut self, ctx: &egui::Context) {
+        if let Some(path) = self.active_image() {
+            match crate::editor::EditorSession::new(ctx, path) {
+                Ok(session) => {
+                    self.editor_session = Some(Arc::new(Mutex::new(session)));
+                    ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(true));
+                }
+                Err(error) => self.status = format!("无法打开截图编辑器：{error:#}"),
+            }
+        }
+    }
+
+    fn update_capture_editor(&mut self, ctx: &egui::Context) {
+        let Some(session) = self.editor_session.clone() else { return; };
+        crate::editor::show(ctx, session.clone());
+        let finished = session.lock().map(|s| s.finished).unwrap_or(true);
+        if !finished { return; }
+        let (path, action) = {
+            let s = session.lock().unwrap();
+            (s.path.clone(), s.action.unwrap_or(crate::editor::EditorAction::Close))
+        };
+        self.editor_session = None;
+        ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(false));
+        if let Err(error) = self.load_preview(ctx, path) {
+            self.status = format!("编辑结果读取失败：{error:#}");
+            return;
+        }
+        match action {
+            crate::editor::EditorAction::Copy => self.status = "截图已复制".into(),
+            crate::editor::EditorAction::Save => self.status = "截图已保存".into(),
+            crate::editor::EditorAction::Pin => self.pin_current_image(ctx),
+            crate::editor::EditorAction::Close => self.status = "编辑已结束".into(),
+        }
+        self.refresh_history();
     }
 
     fn pin_current_image(&mut self, ctx: &egui::Context) {
@@ -273,8 +311,11 @@ impl DreamScreenshot {
                 self.redo_stack.clear();
                 self.ocr_text.clear();
                 match self.load_preview(ctx, path) {
-                    Ok(()) => self.status = "截图完成。".into(),
-                    Err(error) => self.status = format!("预览加载失败： {error:#}"),
+                    Ok(()) => {
+                        self.status = "截图完成".into();
+                        self.open_capture_editor(ctx);
+                    }
+                    Err(error) => self.status = format!("截图加载失败： {error:#}"),
                 }
             }
             Ok(None) => self.status = "已取消截图。".into(),
@@ -611,81 +652,60 @@ impl eframe::App for DreamScreenshot {
         if !ctx.wants_keyboard_input() && ctx.input(|i| i.modifiers.ctrl && i.key_pressed(egui::Key::Y)) { self.redo(ctx); }
         if !ctx.wants_keyboard_input() && ctx.input(|i| i.modifiers.ctrl && i.key_pressed(egui::Key::C)) && self.preview.is_some() { self.copy_image(); }
 
-        // Compact command bar: actions only, no permanent side panels.
-        egui::TopBottomPanel::top("ds_header").exact_height(64.0).show(ctx, |ui| {
+        egui::TopBottomPanel::top("ds_header").exact_height(60.0).show(ctx, |ui| {
             ui.horizontal_centered(|ui| {
-                ui.add_space(8.0);
-                ui.label(egui::RichText::new("◈").size(25.0).color(egui::Color32::from_rgb(93, 166, 255)));
-                ui.vertical(|ui| {
-                    ui.label(egui::RichText::new("DreamScreenshot").size(17.0).strong());
-                    ui.label(egui::RichText::new("截图 · 标注 · 贴图").size(11.0).color(egui::Color32::from_gray(150)));
-                });
-                ui.add_space(20.0);
-                if ui.button("＋ 截图").clicked() { self.capture_region(ctx); }
-                if ui.button("贴图").clicked() { self.pin_current_image(ctx); }
-                if ui.button("复制").clicked() { self.copy_image(); }
-                if ui.button("保存").clicked() { self.save_as(); }
-                if ui.button(if self.ocr_running { "识别中…" } else { "文字识别" }).clicked() { self.run_ocr(); }
-                ui.separator();
+                ui.add_space(12.0);
+                ui.label(egui::RichText::new("DreamScreenshot").size(18.0).strong());
+                ui.add_space(24.0);
+                if ui.button("＋ 立即截图").clicked() { self.capture_region(ctx); }
                 if ui.selectable_label(self.history_open, "剪贴板历史").clicked() {
                     self.history_open = !self.history_open;
                     if self.history_open { self.refresh_history(); }
                 }
-                if ui.selectable_label(self.options_open, "工具设置").clicked() { self.options_open = !self.options_open; }
-                ui.add_space(8.0);
+                if ui.selectable_label(self.options_open, "设置").clicked() { self.options_open = !self.options_open; }
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    ui.label(egui::RichText::new("Ctrl + Shift + S").size(11.0).color(egui::Color32::GRAY));
+                });
             });
         });
-
-        // Canvas owns the workspace. The screenshot is the visual focus.
         egui::CentralPanel::default()
-            .frame(egui::Frame::NONE.fill(egui::Color32::from_rgb(13, 15, 21)).inner_margin(egui::Margin::same(18)))
+            .frame(egui::Frame::NONE.fill(egui::Color32::from_rgb(18, 20, 27)).inner_margin(egui::Margin::same(28)))
             .show(ctx, |ui| {
+                ui.vertical_centered(|ui| {
+                    ui.add_space(42.0);
+                    ui.label(egui::RichText::new("◈").size(42.0).color(egui::Color32::from_rgb(91, 158, 255)));
+                    ui.add_space(10.0);
+                    ui.heading("DreamScreenshot");
+                    ui.label(egui::RichText::new("捕捉屏幕上的灵感").size(14.0).color(egui::Color32::from_gray(155)));
+                    ui.add_space(24.0);
+                    if ui.add_sized([220.0, 48.0], egui::Button::new("＋  开始截图")).clicked() { self.capture_region(ctx); }
+                    ui.add_space(10.0);
+                    ui.label(egui::RichText::new(&self.status).size(12.0).color(egui::Color32::from_gray(145)));
+                });
+                ui.add_space(40.0);
+                ui.separator();
                 ui.horizontal(|ui| {
-                    ui.label(egui::RichText::new("编辑工作区").size(13.0).strong().color(egui::Color32::from_gray(190)));
+                    ui.heading("最近剪贴板");
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        if self.preview.is_some() {
-                            ui.label(egui::RichText::new(format!("{:.0} × {:.0}", self.image_size[0], self.image_size[1])).size(11.0).color(egui::Color32::GRAY));
-                        }
+                        if ui.button("刷新").clicked() { self.refresh_history(); }
+                        if ui.button(if self.monitor_enabled { "暂停记录" } else { "开启记录" }).clicked() { self.toggle_monitor(); }
                     });
                 });
-                ui.add_space(12.0);
-                egui::Frame::default()
-                    .fill(egui::Color32::from_rgb(24, 27, 36))
-                    .inner_margin(egui::Margin::same(14))
-                    .show(ui, |ui| {
-                        ui.set_min_height((ui.available_height() - 92.0).max(260.0));
-                        egui::ScrollArea::both().auto_shrink([false, false]).show(ui, |ui| {
-                            ui.centered_and_justified(|ui| self.draw_preview(ui));
+                egui::ScrollArea::vertical().show(ui, |ui| {
+                    for entry in self.history_entries.iter().take(8) {
+                        ui.horizontal(|ui| {
+                            let summary = match &entry.kind {
+                                ClipboardKind::Text => entry.text.as_deref().unwrap_or("文本").chars().take(100).collect::<String>(),
+                                ClipboardKind::Image => "图片".into(),
+                                ClipboardKind::Html => "网页内容".into(),
+                                ClipboardKind::Files => "文件".into(),
+                                ClipboardKind::Unknown => "其他内容".into(),
+                            };
+                            ui.label(summary);
+                            if ui.small_button("复制").clicked() { self.copy_history_entry(entry); }
                         });
-                    });
-                ui.add_space(12.0);
-                ui.horizontal_wrapped(|ui| {
-                    ui.label(egui::RichText::new("工具").strong().color(egui::Color32::from_gray(170)));
-                    ui.separator();
-                    for (tool, label) in [
-                        (Tool::Rectangle, "矩形"),
-                        (Tool::Arrow, "箭头"),
-                        (Tool::Ellipse, "椭圆"),
-                        (Tool::Line, "直线"),
-                        (Tool::Mosaic, "马赛克"),
-                        (Tool::Blur, "模糊"),
-                        (Tool::Text, "文字"),
-                    ] {
-                        ui.selectable_value(&mut self.tool, tool, label);
+                        ui.separator();
                     }
-                    ui.separator();
-                    if ui.button("裁剪选区").clicked() { self.crop_selection(ctx); }
-                    if ui.button("应用标注").clicked() { self.apply_annotation(ctx); }
-                    if ui.button("撤销").clicked() { self.undo(ctx); }
-                    if ui.button("重做").clicked() { self.redo(ctx); }
-                });
-                ui.add_space(6.0);
-                ui.horizontal(|ui| {
-                    ui.label(egui::RichText::new(&self.status).size(11.0).color(egui::Color32::from_gray(155)));
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        #[cfg(windows)]
-                        ui.label(egui::RichText::new("Ctrl + Shift + S 截图").size(10.0).color(egui::Color32::DARK_GRAY));
-                    });
                 });
             });
 
@@ -799,6 +819,8 @@ impl eframe::App for DreamScreenshot {
                     }
                 });
         }
+        // Create the editor viewport after hotkey/button handling so it opens in the same frame.
+        self.update_capture_editor(ctx);
     }
 }
 

@@ -3,6 +3,7 @@ mod app;
 mod annotation;
 mod clipboard;
 mod db;
+mod editor;
 mod models;
 #[cfg(windows)]
 mod native_overlay;
