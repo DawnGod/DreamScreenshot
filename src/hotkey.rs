@@ -1,5 +1,6 @@
 //! Global screenshot hotkey (Ctrl+Shift+S) backed by the Win32 message queue.
 use anyhow::{anyhow, Result};
+use eframe::egui::Context;
 use std::{
     ptr::null_mut,
     sync::mpsc::{self, Receiver, TryRecvError},
@@ -27,7 +28,7 @@ pub struct GlobalHotkey {
 }
 
 impl GlobalHotkey {
-    pub fn start() -> Result<Self> {
+    pub fn start(ctx: Context) -> Result<Self> {
         let (ready_tx, ready_rx) = mpsc::sync_channel::<std::result::Result<u32, u32>>(1);
         let (event_tx, events) = mpsc::channel();
         let worker = thread::Builder::new()
@@ -45,6 +46,7 @@ impl GlobalHotkey {
                     if result <= 0 { break; }
                     if message.message == WM_HOTKEY {
                         let _ = event_tx.send(());
+                        ctx.request_repaint();
                     }
                 }
                 UnregisterHotKey(null_mut(), HOTKEY_ID);

@@ -62,7 +62,7 @@ impl DreamScreenshot {
         app.refresh_history();
         #[cfg(windows)]
         {
-            match GlobalHotkey::start() {
+            match GlobalHotkey::start(cc.egui_ctx.clone()) {
                 Ok(hotkey) => app.hotkey = Some(hotkey),
                 Err(error) => app.status = format!("Global hotkey unavailable (Ctrl+Shift+S): {error:#}"),
             }
@@ -386,8 +386,10 @@ impl eframe::App for DreamScreenshot {
         if self.hotkey.as_ref().is_some_and(GlobalHotkey::poll) {
             self.capture_region(ctx);
         }
-        if self.monitor_enabled && self.last_history_refresh.elapsed() >= Duration::from_secs(2) {
-            self.refresh_history();
+        if self.monitor_enabled {
+            if self.last_history_refresh.elapsed() >= Duration::from_secs(2) {
+                self.refresh_history();
+            }
             ctx.request_repaint_after(Duration::from_millis(700));
         }
 
