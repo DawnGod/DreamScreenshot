@@ -3,6 +3,8 @@ mod clipboard;
 mod db;
 mod desktop;
 mod models;
+#[cfg(windows)]
+mod native_overlay;
 mod ocr;
 mod screenshot;
 mod selection;
