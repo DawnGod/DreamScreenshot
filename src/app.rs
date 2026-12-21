@@ -102,6 +102,10 @@ impl DreamScreenshot {
     }
 
     fn load_preview(&mut self, ctx: &egui::Context, path: PathBuf) -> anyhow::Result<()> {
+        // A new active image invalidates any OCR result still running for the previous image.
+        self.ocr_result_rx = None;
+        self.ocr_running = false;
+        self.ocr_text.clear();
         let image = image::open(&path)?;
         let rgba = image.to_rgba8();
         let size = [rgba.width() as usize, rgba.height() as usize];
@@ -140,7 +144,7 @@ impl DreamScreenshot {
         match result {
             Ok(pinned) => {
                 self.pinned_images.push(pinned);
-                self.status = "已创建置顶贴图。拖动图片可移动，滚轮可缩放，双击关闭。".into();
+                self.status = "已创建置顶贴图。拖动图片可移动，滚轮缩放，Ctrl+滚轮调透明度，双击关闭。".into();
             }
             Err(error) => self.status = format!("创建贴图失败： {error:#}"),
         }
@@ -151,6 +155,7 @@ impl DreamScreenshot {
         for pin in &self.pinned_images {
             let texture = pin.texture.clone();
             let source_size = pin.source_size;
+            let opacity = pin.opacity.clone();
             let zoom = pin.zoom.clone();
             let closed = pin.closed.clone();
             let viewport_id = egui::ViewportId::from_hash_of(("dream-screenshot-pin", pin.id));
@@ -163,15 +168,20 @@ impl DreamScreenshot {
                 if viewport_ctx.input(|input| input.viewport().close_requested()) { closed.store(true, Ordering::Relaxed); return; }
                 viewport_ctx.send_viewport_cmd(egui::ViewportCommand::WindowLevel(egui::WindowLevel::AlwaysOnTop));
                 egui::CentralPanel::default().frame(egui::Frame::NONE).show(viewport_ctx, |ui| {
-                    let wheel = viewport_ctx.input(|input| input.smooth_scroll_delta.y);
+                    let (wheel, ctrl_down) = viewport_ctx.input(|input| (input.smooth_scroll_delta.y, input.modifiers.ctrl));
                     if wheel.abs() > 0.0 {
-                        if let Ok(mut factor) = zoom.lock() { *factor = (*factor * (1.0 + wheel * 0.0015)).clamp(0.1, 8.0); }
+                        if ctrl_down {
+                            if let Ok(mut alpha) = opacity.lock() { *alpha = (*alpha + wheel * 0.0015).clamp(0.1, 1.0); }
+                        } else if let Ok(mut factor) = zoom.lock() {
+                            *factor = (*factor * (1.0 + wheel * 0.0015)).clamp(0.1, 8.0);
+                        }
                     }
                     let zoom_factor = zoom.lock().map(|value| *value).unwrap_or(1.0);
+                    let alpha = opacity.lock().map(|value| *value).unwrap_or(1.0);
                     let draw_size = egui::vec2(source_size[0], source_size[1]) * zoom_factor;
                     egui::ScrollArea::both().auto_shrink([false, false]).show(ui, |ui| {
                         let (rect, response) = ui.allocate_exact_size(draw_size, egui::Sense::click_and_drag());
-                        ui.painter().image(texture.id(), rect, egui::Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(1.0, 1.0)), egui::Color32::WHITE);
+                        ui.painter().image(texture.id(), rect, egui::Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(1.0, 1.0)), egui::Color32::from_white_alpha((alpha * 255.0).round() as u8));
                         if response.drag_started() { viewport_ctx.send_viewport_cmd(egui::ViewportCommand::StartDrag); }
                         if response.double_clicked() { closed.store(true, Ordering::Relaxed); viewport_ctx.send_viewport_cmd(egui::ViewportCommand::Close); }
                     });
