@@ -1,17 +1,17 @@
 //! Native, single-primary-display region selection overlay for Windows 10/11.
-use anyhow::{Context, Result};
+use anyhow::Result;
 use std::{cell::RefCell, mem::zeroed, ptr::null_mut};
 use windows_sys::Win32::{
     Foundation::{HWND, LPARAM, LRESULT, WPARAM},
     Graphics::Gdi::{
         BeginPaint, CreatePen, CreateSolidBrush, DeleteObject, EndPaint, FillRect, GetStockObject,
-        Rectangle, SelectObject, HOLLOW_BRUSH, PAINTSTRUCT, PS_SOLID,
+        InvalidateRect, Rectangle, SelectObject, HOLLOW_BRUSH, PAINTSTRUCT, PS_SOLID,
     },
     System::LibraryLoader::GetModuleHandleW,
-    UI::Input::KeyboardAndMouse::{VK_ESCAPE, VK_RETURN},
+    UI::Input::KeyboardAndMouse::{ReleaseCapture, SetCapture, VK_ESCAPE, VK_RETURN},
     UI::WindowsAndMessaging::{
-        CreateWindowExW, DefWindowProcW, DispatchMessageW, GetMessageW, InvalidateRect,
-        PostQuitMessage, RegisterClassW, ReleaseCapture, SetCapture, SetLayeredWindowAttributes,
+        CreateWindowExW, DefWindowProcW, DispatchMessageW, GetMessageW,
+        PostQuitMessage, RegisterClassW, SetLayeredWindowAttributes,
         SetForegroundWindow, ShowWindow, TranslateMessage, CS_HREDRAW, CS_VREDRAW, MSG, SW_SHOW, WM_DESTROY,
         WM_KEYDOWN, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_PAINT, WM_ERASEBKGND,
         WNDCLASSW, WS_EX_LAYERED, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
@@ -79,12 +79,12 @@ unsafe extern "system" fn overlay_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lpa
             windows_sys::Win32::UI::WindowsAndMessaging::DestroyWindow(hwnd);
             0
         }
-        WM_KEYDOWN if wparam as u32 == VK_ESCAPE => {
+        WM_KEYDOWN if wparam as u16 == VK_ESCAPE => {
             STATE.with(|s| s.borrow_mut().cancelled=true);
             windows_sys::Win32::UI::WindowsAndMessaging::DestroyWindow(hwnd);
             0
         }
-        WM_KEYDOWN if wparam as u32 == VK_RETURN => {
+        WM_KEYDOWN if wparam as u16 == VK_RETURN => {
             STATE.with(|s| {
                 let mut s=s.borrow_mut();
                 if let (Some((ax,ay)),Some((bx,by)))=(s.anchor,s.current) {
