@@ -160,17 +160,17 @@ impl DreamScreenshot {
                 viewport_ctx.send_viewport_cmd(egui::ViewportCommand::WindowLevel(egui::WindowLevel::AlwaysOnTop));
                 egui::CentralPanel::default().frame(egui::Frame::NONE).show(viewport_ctx, |ui| {
                     let wheel = viewport_ctx.input(|input| input.smooth_scroll_delta.y);
-                    if wheel.abs() > 0.0 { if let Ok(mut factor) = zoom.lock() { *factor = (*factor * (1.0 + wheel * 0.0015)).clamp(0.1, 8.0); } }
+                    if wheel.abs() > 0.0 {
+                        if let Ok(mut factor) = zoom.lock() { *factor = (*factor * (1.0 + wheel * 0.0015)).clamp(0.1, 8.0); }
+                    }
                     let zoom_factor = zoom.lock().map(|value| *value).unwrap_or(1.0);
-                    let available = ui.available_size().max(egui::vec2(40.0, 40.0));
-                    let image_size = egui::vec2(source_size[0], source_size[1]);
-                    let fit = (available.x / image_size.x).min(available.y / image_size.y).max(0.01);
-                    let draw_size = image_size * fit * zoom_factor;
-                    let (rect, response) = ui.allocate_exact_size(available, egui::Sense::click_and_drag());
-                    if response.drag_started() { viewport_ctx.send_viewport_cmd(egui::ViewportCommand::StartDrag); }
-                    let image_rect = egui::Rect::from_center_size(rect.center(), draw_size.min(available));
-                    ui.painter().image(texture.id(), image_rect, egui::Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(1.0, 1.0)), egui::Color32::WHITE);
-                    if response.double_clicked() { closed.store(true, Ordering::Relaxed); viewport_ctx.send_viewport_cmd(egui::ViewportCommand::Close); }
+                    let draw_size = egui::vec2(source_size[0], source_size[1]) * zoom_factor;
+                    egui::ScrollArea::both().auto_shrink([false, false]).show(ui, |ui| {
+                        let (rect, response) = ui.allocate_exact_size(draw_size, egui::Sense::click_and_drag());
+                        ui.painter().image(texture.id(), rect, egui::Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(1.0, 1.0)), egui::Color32::WHITE);
+                        if response.drag_started() { viewport_ctx.send_viewport_cmd(egui::ViewportCommand::StartDrag); }
+                        if response.double_clicked() { closed.store(true, Ordering::Relaxed); viewport_ctx.send_viewport_cmd(egui::ViewportCommand::Close); }
+                    });
                 });
             });
         }
@@ -191,7 +191,7 @@ impl DreamScreenshot {
                 self.history_entries = entries;
                 self.last_history_refresh = Instant::now();
             }
-            Err(error) => self.status = format!("剪贴板历史 error: {error:#}"),
+            Err(error) => self.status = format!("剪贴板历史出错： {error:#}"),
         }
     }
 
@@ -226,12 +226,12 @@ impl DreamScreenshot {
                 self.redo_stack.clear();
                 self.ocr_text.clear();
                 match self.load_preview(ctx, path) {
-                    Ok(()) => self.status = "Region captured.".into(),
-                    Err(error) => self.status = format!("Preview load failed: {error:#}"),
+                    Ok(()) => self.status = "截图完成。".into(),
+                    Err(error) => self.status = format!("预览加载失败： {error:#}"),
                 }
             }
             Ok(None) => self.status = "Screenshot selection cancelled.".into(),
-            Err(error) => self.status = format!("Capture failed: {error:#}"),
+            Err(error) => self.status = format!("截图失败： {error:#}"),
         }
     }
 
@@ -265,7 +265,7 @@ impl DreamScreenshot {
                 self.redo_stack.clear();
                 match self.load_preview(ctx, path) {
                     Ok(()) => self.status = "标注已应用。".into(),
-                    Err(error) => self.status = format!("Unable to refresh preview: {error:#}"),
+                    Err(error) => self.status = format!("预览刷新失败： {error:#}"),
                 }
             }
             Err(error) => self.status = format!("标注失败： {error:#}"),
@@ -275,7 +275,7 @@ impl DreamScreenshot {
     fn crop_selection(&mut self, ctx: &egui::Context) {
         let result = (|| -> anyhow::Result<PathBuf> {
             let source = self.active_image().ok_or_else(|| anyhow::anyhow!("请先截图"))?;
-            let selection = self.selection.ok_or_else(|| anyhow::anyhow!("Drag a crop rectangle on the preview"))?;
+            let selection = self.selection.ok_or_else(|| anyhow::anyhow!("请先在预览图上拖动选择裁剪区域"))?;
             let bitmap = image::open(&source)?;
             let rect = selection.to_image_rect(
                 self.preview_size[0], self.preview_size[1], bitmap.width(), bitmap.height()
@@ -291,7 +291,7 @@ impl DreamScreenshot {
                 if let Some(previous) = self.active_image() { self.undo_stack.push(previous); }
                 self.redo_stack.clear();
                 if let Err(error) = self.load_preview(ctx, path) {
-                    self.status = format!("Crop saved but preview failed: {error:#}");
+                    self.status = format!("裁剪已保存，但预览加载失败： {error:#}");
                 } else {
                     self.status = "裁剪完成。".into();
                 }
@@ -303,7 +303,7 @@ impl DreamScreenshot {
     fn undo(&mut self, ctx: &egui::Context) {
         if let Some(path) = self.undo_stack.pop() {
             if let Some(current) = self.active_image() { self.redo_stack.push(current); }
-            if let Err(error) = self.load_preview(ctx, path) { self.status = format!("撤销 failed: {error:#}"); }
+            if let Err(error) = self.load_preview(ctx, path) { self.status = format!("撤销失败： {error:#}"); }
             else { self.status = "已撤销。".into(); }
         } else { self.status = "没有可撤销的操作。".into(); }
     }
@@ -311,7 +311,7 @@ impl DreamScreenshot {
     fn redo(&mut self, ctx: &egui::Context) {
         if let Some(path) = self.redo_stack.pop() {
             if let Some(current) = self.active_image() { self.undo_stack.push(current); }
-            if let Err(error) = self.load_preview(ctx, path) { self.status = format!("重做 failed: {error:#}"); }
+            if let Err(error) = self.load_preview(ctx, path) { self.status = format!("重做失败： {error:#}"); }
             else { self.status = "已重做。".into(); }
         } else { self.status = "没有可重做的操作。".into(); }
     }
@@ -336,13 +336,13 @@ impl DreamScreenshot {
 
     fn save_as(&mut self) {
         let result = (|| -> anyhow::Result<Option<PathBuf>> {
-            let source = self.active_image().ok_or_else(|| anyhow::anyhow!("No image to save"))?;
+            let source = self.active_image().ok_or_else(|| anyhow::anyhow!("没有可保存的图片"))?;
             let bitmap = image::open(source)?;
             let Some(path) = rfd::FileDialog::new()
                 .set_title("保存截图")
                 .set_file_name("screenshot.png")
-                .add_filter("PNG image", &["png"])
-                .add_filter("JPEG image", &["jpg", "jpeg"])
+                .add_filter("PNG 图片", &["png"])
+                .add_filter("JPEG 图片", &["jpg", "jpeg"])
                 .add_filter("WebP image", &["webp"])
                 .save_file() else { return Ok(None); };
             let format = match path.extension().and_then(|v| v.to_str()).unwrap_or("").to_ascii_lowercase().as_str() {
@@ -386,7 +386,7 @@ impl DreamScreenshot {
                         bytes: std::borrow::Cow::Owned(bitmap.into_raw()),
                     })?;
                 }
-                _ => anyhow::bail!("This clipboard format cannot be restored yet"),
+                _ => anyhow::bail!("暂不支持恢复此剪贴板格式"),
             }
             Ok(())
         })();
@@ -472,9 +472,9 @@ impl eframe::App for DreamScreenshot {
             ctx.request_repaint_after(Duration::from_millis(700));
         }
 
-        if ctx.input(|i| i.modifiers.ctrl && i.key_pressed(egui::Key::Z)) { self.undo(ctx); }
-        if ctx.input(|i| i.modifiers.ctrl && i.key_pressed(egui::Key::Y)) { self.redo(ctx); }
-        if ctx.input(|i| i.modifiers.ctrl && i.key_pressed(egui::Key::C)) && self.preview.is_some() { self.copy_image(); }
+        if !ctx.wants_keyboard_input() && ctx.input(|i| i.modifiers.ctrl && i.key_pressed(egui::Key::Z)) { self.undo(ctx); }
+        if !ctx.wants_keyboard_input() && ctx.input(|i| i.modifiers.ctrl && i.key_pressed(egui::Key::Y)) { self.redo(ctx); }
+        if !ctx.wants_keyboard_input() && ctx.input(|i| i.modifiers.ctrl && i.key_pressed(egui::Key::C)) && self.preview.is_some() { self.copy_image(); }
 
         egui::TopBottomPanel::top("toolbar").show(ctx, |ui| {
             ui.horizontal_wrapped(|ui| {
@@ -482,7 +482,7 @@ impl eframe::App for DreamScreenshot {
                 #[cfg(windows)]
                 ui.label("Ctrl+Shift+S");
                 if ui.button("📌 贴图").clicked() { self.pin_current_image(ctx); }
-                ui.label(format!("{} pinned", self.pinned_images.len()));
+                ui.label(format!("{} 张贴图", self.pinned_images.len()));
                 if ui.button("复制图片").clicked() { self.copy_image(); }
                 if ui.button("另存为…").clicked() { self.save_as(); }
                 if ui.button("识别文字").clicked() { self.run_ocr(); }
@@ -514,7 +514,7 @@ impl eframe::App for DreamScreenshot {
             if ui.color_edit_button_srgba(&mut color).changed() {
                 self.annotation_color = [color.r(), color.g(), color.b(), color.a()];
             }
-            ui.label("文字 annotation");
+            ui.label("文字标注");
             ui.text_edit_multiline(&mut self.annotation_text);
             if ui.button("从剪贴板粘贴文字").clicked() {
                 self.annotation_text = arboard::Clipboard::new().and_then(|mut c| c.get_text())
@@ -526,7 +526,7 @@ impl eframe::App for DreamScreenshot {
             if ui.button("复制识别文字").clicked() {
                 self.status = match arboard::Clipboard::new().and_then(|mut c| c.set_text(self.ocr_text.clone())) {
                     Ok(()) => "识别文字已复制。".into(),
-                    Err(error) => format!("复制识别文字 failed: {error}"),
+                    Err(error) => format!("复制识别文字失败： {error}"),
                 };
             }
         });
@@ -549,7 +549,7 @@ impl eframe::App for DreamScreenshot {
                         store.clear_unpinned()?;
                         Ok(())
                     })();
-                    self.status = match result { Ok(()) => "未固定记录已清空。".into(), Err(error) => format!("Clear failed: {error:#}") };
+                    self.status = match result { Ok(()) => "未固定记录已清空。".into(), Err(error) => format!("清空失败： {error:#}") };
                     self.refresh_history();
                 }
             });
@@ -561,8 +561,8 @@ impl eframe::App for DreamScreenshot {
                             ClipboardKind::Text => entry.text.as_deref().unwrap_or("").chars().take(120).collect::<String>(),
                             ClipboardKind::Image => "图片".into(),
                             ClipboardKind::Html => "网页内容".into(),
-                            ClipboardKind::Files => "文件".into(),
-                            ClipboardKind::Unknown => "未知格式".into(),
+                            ClipboardKind::文件 => "文件".into(),
+                            ClipboardKind::未知格式 => "未知格式".into(),
                         };
                         ui.label(if entry.pinned { format!("📌 {summary}") } else { summary });
                         ui.horizontal(|ui| {
@@ -570,13 +570,13 @@ impl eframe::App for DreamScreenshot {
                             if ui.small_button(if entry.pinned { "取消固定" } else { "固定" }).clicked() {
                                 let result = crate::db::HistoryStore::open(Self::data_dir().join("history.sqlite3"))
                                     .and_then(|store| store.set_pinned(&entry.id, !entry.pinned));
-                                self.status = match result { Ok(()) => "固定 state updated.".into(), Err(error) => format!("固定 failed: {error:#}") };
+                                self.status = match result { Ok(()) => "固定状态已更新。".into(), Err(error) => format!("固定失败： {error:#}") };
                                 self.refresh_history();
                             }
                             if ui.small_button("删除").clicked() {
                                 let result = crate::db::HistoryStore::open(Self::data_dir().join("history.sqlite3"))
                                     .and_then(|store| store.delete(&entry.id));
-                                self.status = match result { Ok(()) => "记录已删除。".into(), Err(error) => format!("删除 failed: {error:#}") };
+                                self.status = match result { Ok(()) => "记录已删除。".into(), Err(error) => format!("删除失败： {error:#}") };
                                 self.refresh_history();
                             }
                         });
