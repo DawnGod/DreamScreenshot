@@ -74,14 +74,14 @@ impl Render for DreamScreenshot {
                     .on_mouse_up(MouseButton::Left, cx.listener(|this, event: &gpui::MouseUpEvent, _, cx| {
                         if this.dragging {
                             if let Some(selection) = this.selection.as_mut() {
-                                selection.update(event.position.x.0, event.position.y.0);
+                                selection.update(f32::from(event.position.x), f32::from(event.position.y));
                             }
                             this.dragging = false;
                             cx.notify();
                         }
                     }))
             )
-            .child(div().px_4().pt_2().text_2xl().font_semibold().child("DreamScreenshot"))
+            .child(div().px_4().pt_2().text_2xl().child("DreamScreenshot"))
             .child(div().px_4().text_color(rgb(0x9ba3b4))
                 .child("Windows 10 / 11 · Drag on the preview to select a crop region"))
             .child(div().px_4().flex().gap_3()
