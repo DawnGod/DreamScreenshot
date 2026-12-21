@@ -1,6 +1,6 @@
 use gpui::{div, img, prelude::*, px, rgb, Context, MouseButton, Render, Window};
 use std::path::PathBuf;
-use crate::selection::Selection;
+use crate::selection::Selection;\nuse crate::annotation::Tool;
 
 const PREVIEW_WIDTH: f32 = 900.0;
 const PREVIEW_HEIGHT: f32 = 520.0;
@@ -12,7 +12,7 @@ pub struct DreamScreenshot {
     cropped_capture: Option<PathBuf>,
     ocr_text: String,
     selection: Option<Selection>,
-    dragging: bool,
+    dragging: bool,\n    tool: Tool,\n    undo_image: Option<PathBuf>,
 }
 
 impl DreamScreenshot {
@@ -84,6 +84,33 @@ impl Render for DreamScreenshot {
             .child(div().px_4().pt_2().text_2xl().child("DreamScreenshot"))
             .child(div().px_4().text_color(rgb(0x9ba3b4))
                 .child("Windows 10 / 11 · Drag on the preview to select a crop region"))
+            .child(div().px_4().flex().gap_2()
+                .child(action("矩形", "tool-rectangle", cx.listener(|this,_,_,cx| { this.tool=Tool::Rectangle; this.status="Rectangle tool selected. Drag a region, then Apply.".into(); cx.notify(); })))
+                .child(action("箭头", "tool-arrow", cx.listener(|this,_,_,cx| { this.tool=Tool::Arrow; this.status="Arrow tool selected. Drag from start to end, then Apply.".into(); cx.notify(); })))
+                .child(action("模糊", "tool-blur", cx.listener(|this,_,_,cx| { this.tool=Tool::Blur; this.status="Blur tool selected. Select the area to obscure, then Apply.".into(); cx.notify(); })))
+                .child(action("应用标注", "apply-annotation", cx.listener(|this,_,_,cx| {
+                    let result=(|| -> anyhow::Result<PathBuf> {
+                        let source=this.active_image().ok_or_else(||anyhow::anyhow!("Capture a region first"))?;
+                        let s=this.selection.ok_or_else(||anyhow::anyhow!("Select an area on the preview first"))?;
+                        let image=image::open(&source)?;
+                        let rect=s.to_image_rect(PREVIEW_WIDTH,PREVIEW_HEIGHT,image.width(),image.height()).ok_or_else(||anyhow::anyhow!("Selection is too small"))?;
+                        let mut edited=image;
+                        crate::annotation::apply(&mut edited,this.tool,(rect.x,rect.y,rect.width,rect.height))?;
+                        let dir=Self::data_dir().join("captures"); std::fs::create_dir_all(&dir)?;
+                        let path=dir.join(format!("annotated-{}.png",chrono::Utc::now().format("%Y%m%d-%H%M%S-%3f")));
+                        edited.save(&path)?; Ok(path)
+                    })();
+                    match result {
+                        Ok(path) => { this.undo_image=this.active_image(); this.cropped_capture=Some(path); this.selection=None; this.status="Annotation applied.".into(); }
+                        Err(e) => this.status=format!("Annotation failed: {e:#}"),
+                    }
+                    cx.notify();
+                })))
+                .child(action("撤销", "undo-annotation", cx.listener(|this,_,_,cx| {
+                    if let Some(path)=this.undo_image.take() { this.cropped_capture=Some(path); this.status="Last annotation reverted.".into(); }
+                    else { this.status="Nothing to undo.".into(); }
+                    cx.notify();
+                }))))
             .child(div().px_4().flex().gap_3()
                 .child(action("Capture region", "capture-region", cx.listener(|this, _, _, cx| {
                     let result = (|| -> anyhow::Result<Option<PathBuf>> {
@@ -142,6 +169,18 @@ impl Render for DreamScreenshot {
                         }
                         Err(e) => this.status = format!("Crop failed: {e:#}"),
                     }
+                    cx.notify();
+                })))
+                .child(action("复制图片", "copy-image", cx.listener(|this,_,_,cx| {
+                    let result=(|| -> anyhow::Result<()> {
+                        let path=this.active_image().ok_or_else(||anyhow::anyhow!("No image to copy"))?;
+                        let image=image::open(path)?.to_rgba8();
+                        let (width,height)=image.dimensions();
+                        let mut clipboard=arboard::Clipboard::new()?;
+                        clipboard.set_image(arboard::ImageData{width:width as usize,height:height as usize,bytes:std::borrow::Cow::Owned(image.into_raw())})?;
+                        Ok(())
+                    })();
+                    this.status=match result { Ok(())=>"Image copied to clipboard.".into(),Err(e)=>format!("Copy failed: {e:#}") };
                     cx.notify();
                 })))
                 .child(action("OCR active image", "run-ocr", cx.listener(|this, _, _, cx| {
