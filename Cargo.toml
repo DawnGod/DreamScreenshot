@@ -1,0 +1,24 @@
+[package]
+name = "dream-screenshot"
+version = "0.2.0"
+edition = "2021"
+license = "MIT"
+description = "Windows-first local screenshot, OCR and clipboard utility built with Rust + GPUI"
+
+[dependencies]
+anyhow = "1"
+arboard = "3.4"
+chrono = { version = "0.4", features = ["serde"] }
+directories = "6"
+gpui = "0.2"
+image = { version = "0.25", features = ["png", "jpeg", "webp"] }
+rusqlite = { version = "0.32", features = ["bundled", "chrono"] }
+screenshots = "0.8"
+serde = { version = "1", features = ["derive"] }
+thiserror = "2"
+uuid = { version = "1", features = ["v4", "serde"] }
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+strip = true
