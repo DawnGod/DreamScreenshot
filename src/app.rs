@@ -580,6 +580,9 @@ impl DreamScreenshot {
                         painter.add(egui::Shape::closed_line(points, stroke));
                     }
                 }
+                Tool::Brush => {
+                    painter.line_segment([selected.left_top(), selected.right_bottom()], stroke);
+                }
                 Tool::Line | Tool::Arrow => {
                     let start = selected.left_top();
                     let end = selected.right_bottom();

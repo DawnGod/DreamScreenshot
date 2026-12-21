@@ -9,6 +9,7 @@ pub enum Tool {
     Blur,
     Ellipse,
     Line,
+    Brush,
     Mosaic,
     Text,
 }
@@ -51,6 +52,24 @@ pub fn apply(image: &mut DynamicImage, tool: Tool, rect: (u32,u32,u32,u32), styl
     Ok(())
 }
 
+
+
+/// Paint a freehand stroke using image-pixel coordinates.
+pub fn apply_brush(image: &mut DynamicImage, points: &[(u32,u32)], style: Style) -> Result<()> {
+    ensure!(points.len() >= 2, "A brush stroke needs at least two points");
+    let rgba = image.as_mut_rgba8().ok_or_else(|| anyhow::anyhow!("Unsupported image pixel format"))?;
+    let color = Rgba(style.color);
+    let width = style.stroke_width.clamp(1, 48);
+    for pair in points.windows(2) {
+        let (x0,y0) = (pair[0].0.min(i32::MAX as u32) as i32, pair[0].1.min(i32::MAX as u32) as i32);
+        let (x1,y1) = (pair[1].0.min(i32::MAX as u32) as i32, pair[1].1.min(i32::MAX as u32) as i32);
+        draw_line(rgba, (x0,y0), (x1,y1), color, width);
+    }
+    if points.len() == 2 {
+        put_thick(rgba, points[0].0 as i32, points[0].1 as i32, color, width);
+    }
+    Ok(())
+}
 
 /// Draw Unicode text inside the selected rectangle using a locally installed system font.
 pub fn apply_text(image: &mut DynamicImage, rect: (u32,u32,u32,u32), text: &str, color: [u8;4], font_size: f32) -> Result<()> {
