@@ -103,7 +103,6 @@ impl CaptureView {
     }
 
     fn add(&mut self, annotation: Annotation, window: &mut Window, cx: &mut Context<Self>) {
-        apply(&mut self.painted, &annotation);
         self.annotations.push(annotation);
         self.redo.clear();
         self.repaint(window, cx);
@@ -166,12 +165,13 @@ impl CaptureView {
         match tool {
             Tool::Text => {
                 let field = cx.new(|cx| TextField::new("Type, then press Enter", cx));
-                let subscription = cx.subscribe(&field, |_, _, event, cx| {
+                let subscription = cx.subscribe_in(&field, window, |this, _, event: &FieldEvent, window, cx| {
                     if matches!(event, FieldEvent::Submitted) {
-                        cx.notify();
+                        this.commit_text(window, cx);
                     }
                 });
-                window.focus(&field.read(cx).focus, cx);
+                let focus = field.read(cx).focus.clone();
+                window.focus(&focus, cx);
                 self.text = Some((field, at, subscription));
                 cx.notify();
             }
