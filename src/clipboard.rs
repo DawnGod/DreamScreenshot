@@ -11,7 +11,7 @@ use arboard::{Clipboard, ImageData};
 use image::RgbaImage;
 
 use crate::privacy::Filter;
-use crate::store::{NewEntry, Store};
+use crate::store::{hash, NewEntry, Store};
 
 const MAX_TEXT: usize = 2 * 1024 * 1024;
 const MAX_IMAGE: usize = 100 * 1024 * 1024;
@@ -81,8 +81,8 @@ pub fn start(db: PathBuf, filter: Filter, max: usize, shared: Arc<Shared>) -> Cl
                         eprintln!("clipboard write failed: {e}");
                     }
                     // Our own writes are recorded by the caller, not here.
-                    if let Some(entry) = read(&mut clip).and_then(to_entry) {
-                        last_hash = entry.hash;
+                    if let Some(content) = read(&mut clip) {
+                        last_hash = fingerprint(&content);
                     }
                     last_token = platform::change_token();
                 }
@@ -105,21 +105,23 @@ pub fn start(db: PathBuf, filter: Filter, max: usize, shared: Arc<Shared>) -> Cl
             let first = std::mem::replace(&mut baseline, false);
             let Some(content) = content else { continue };
             last_token = token;
-            let text = match &content {
-                Content::Text(t) | Content::Html(_, t) => Some(t.clone()),
-                _ => None,
-            };
-            let Some(entry) = to_entry(content) else { continue };
-            if entry.hash == last_hash {
+            // Compare before encoding: PNG conversion is too costly to repeat every poll.
+            let print = fingerprint(&content);
+            if print == last_hash {
                 continue;
             }
-            last_hash = entry.hash.clone();
+            last_hash = print;
             if first || platform::marked_private() {
                 continue;
             }
-            if shared.skip_sensitive.load(SeqCst) && text.is_some_and(|t| filter.is_sensitive(&t)) {
+            let secret = match &content {
+                Content::Text(t) | Content::Html(_, t) => filter.is_sensitive(t),
+                _ => false,
+            };
+            if secret && shared.skip_sensitive.load(SeqCst) {
                 continue;
             }
+            let Some(entry) = to_entry(content) else { continue };
             match store.add(entry, max) {
                 Ok(()) => {
                     shared.revision.fetch_add(1, SeqCst);
@@ -129,6 +131,18 @@ pub fn start(db: PathBuf, filter: Filter, max: usize, shared: Arc<Shared>) -> Cl
         }
     });
     handle
+}
+
+fn fingerprint(content: &Content) -> String {
+    match content {
+        Content::Text(t) => hash(&[b"text", t.as_bytes()]),
+        Content::Html(h, t) => hash(&[b"html", t.as_bytes(), h.as_bytes()]),
+        Content::Image(i) => hash(&[&i.width().to_le_bytes(), &i.height().to_le_bytes(), i.as_raw()]),
+        Content::Files(files) => {
+            let joined: Vec<_> = files.iter().map(|p| p.to_string_lossy()).collect();
+            hash(&[b"files", joined.join("\n").as_bytes()])
+        }
+    }
 }
 
 fn read_image(clip: &mut Clipboard) -> Option<RgbaImage> {

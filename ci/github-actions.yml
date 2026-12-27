@@ -1,0 +1,46 @@
+# Copy this file to .github/workflows/ci.yml to enable CI.
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+  pull-requests: write # lets a failed build post its errors on the PR
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Linux system libraries
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libxcb1-dev libxcb-randr0-dev libxcb-shm0-dev libxrandr-dev \
+            libx11-dev libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev libdbus-1-dev \
+            libpipewire-0.3-dev libfontconfig-dev libfreetype-dev libegl1-mesa-dev libvulkan-dev
+      - name: Build and test
+        shell: bash
+        run: cargo test 2>&1 | tee build.log
+      - name: Report errors on the pull request
+        if: failure() && github.event_name == 'pull_request'
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const log = require('fs').readFileSync('build.log', 'utf8');
+            const at = log.search(/^(error|failures)/m);
+            const part = at < 0 ? log.slice(-8000) : log.slice(at, at + 30000);
+            await github.rest.issues.createComment({
+              ...context.repo,
+              issue_number: context.issue.number,
+              body: `**${{ matrix.os }}**\n\n\`\`\`\n${part}\n\`\`\``,
+            });
