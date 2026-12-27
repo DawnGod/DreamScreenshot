@@ -1,0 +1,196 @@
+//! Local OCR through the Tesseract executable. The image is piped over stdin:
+//! nothing is uploaded and no temporary file is written.
+
+use std::io::Write;
+use std::path::Path;
+use std::process::{Command, Stdio};
+use std::sync::LazyLock;
+
+use anyhow::{Context as _, Result, bail};
+use image::{DynamicImage, RgbaImage, imageops};
+use regex::Regex;
+
+const WANTED: [&str; 4] = ["chi_sim", "chi_tra", "jpn", "eng"];
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct OcrLine {
+    pub text: String,
+    pub confidence: f32,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct OcrResult {
+    pub lines: Vec<OcrLine>,
+    pub links: Vec<String>,
+    pub emails: Vec<String>,
+    pub languages: String,
+}
+
+impl OcrResult {
+    pub fn text(&self) -> String {
+        self.lines.iter().map(|l| l.text.as_str()).collect::<Vec<_>>().join("\n")
+    }
+}
+
+fn tesseract() -> Command {
+    let path = std::env::var("DREAMSHOT_TESSERACT").unwrap_or_else(|_| {
+        [
+            r"C:\Program Files\Tesseract-OCR\tesseract.exe",
+            "/opt/homebrew/bin/tesseract",
+            "/usr/local/bin/tesseract",
+        ]
+        .into_iter()
+        .find(|p| Path::new(p).exists())
+        .unwrap_or("tesseract")
+        .to_string()
+    });
+    #[allow(unused_mut)]
+    let mut command = Command::new(path);
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        command.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
+    }
+    command
+}
+
+fn languages() -> Result<String> {
+    if let Ok(lang) = std::env::var("DREAMSHOT_OCR_LANG") {
+        return Ok(lang);
+    }
+    let output = tesseract()
+        .arg("--list-langs")
+        .output()
+        .context("Tesseract not found. Install it or set DREAMSHOT_TESSERACT")?;
+    let listed = String::from_utf8_lossy(&output.stdout);
+    let found: Vec<&str> = WANTED
+        .into_iter()
+        .filter(|want| listed.lines().any(|l| l.trim() == *want))
+        .collect();
+    if found.is_empty() {
+        bail!("no Chinese, English or Japanese Tesseract data installed");
+    }
+    Ok(found.join("+"))
+}
+
+/// Grayscale, dark-theme inversion and upscaling for small UI text.
+fn preprocess(img: &RgbaImage) -> DynamicImage {
+    let mut gray = DynamicImage::ImageRgba8(img.clone()).to_luma8();
+    let total: u64 = gray.pixels().map(|p| p.0[0] as u64).sum();
+    if total / ((gray.width() * gray.height()).max(1) as u64) < 100 {
+        imageops::invert(&mut gray);
+    }
+    if gray.width().max(gray.height()) < 2000 {
+        gray = imageops::resize(&gray, gray.width() * 2, gray.height() * 2, imageops::FilterType::CatmullRom);
+    }
+    DynamicImage::ImageLuma8(gray)
+}
+
+pub fn recognize(img: &RgbaImage) -> Result<OcrResult> {
+    let languages = languages()?;
+    let mut png = std::io::Cursor::new(Vec::new());
+    preprocess(img).write_to(&mut png, image::ImageFormat::Png)?;
+    let mut child = tesseract()
+        .args(["stdin", "stdout", "-l", &languages, "--psm", "3", "tsv"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .context("failed to start Tesseract")?;
+    child
+        .stdin
+        .take()
+        .context("no stdin")?
+        .write_all(png.get_ref())?;
+    let output = child.wait_with_output()?;
+    if !output.status.success() {
+        bail!("Tesseract failed: {}", String::from_utf8_lossy(&output.stderr).trim());
+    }
+    let mut result = process(parse_tsv(&String::from_utf8_lossy(&output.stdout)));
+    result.languages = languages;
+    Ok(result)
+}
+
+fn is_cjk(c: char) -> bool {
+    matches!(c as u32, 0x3000..=0x30FF | 0x3400..=0x4DBF | 0x4E00..=0x9FFF | 0xF900..=0xFAFF | 0xFF00..=0xFFEF)
+}
+
+/// Tesseract splits CJK text into "words"; do not put spaces between them.
+fn push_word(line: &mut String, word: &str) {
+    let previous = line.chars().last();
+    let next = word.chars().next();
+    if previous.is_some_and(|p| !(is_cjk(p) || next.is_some_and(is_cjk))) {
+        line.push(' ');
+    }
+    line.push_str(word);
+}
+
+fn parse_tsv(tsv: &str) -> Vec<OcrLine> {
+    let mut lines: Vec<(String, OcrLine, u32)> = Vec::new();
+    for row in tsv.lines() {
+        let cols: Vec<&str> = row.split('\t').collect();
+        if cols.len() < 12 || cols[0] != "5" {
+            continue;
+        }
+        let confidence: f32 = cols[10].parse().unwrap_or(-1.0);
+        let word = cols[11].trim();
+        if confidence < 10.0 || word.is_empty() {
+            continue;
+        }
+        let key = cols[1..5].join(":");
+        match lines.last_mut() {
+            Some((last_key, line, count)) if *last_key == key => {
+                push_word(&mut line.text, word);
+                line.confidence += confidence;
+                *count += 1;
+            }
+            _ => lines.push((key, OcrLine { text: word.to_string(), confidence }, 1)),
+        }
+    }
+    lines
+        .into_iter()
+        .map(|(_, mut line, count)| {
+            line.confidence /= count as f32;
+            line
+        })
+        .collect()
+}
+
+fn process(lines: Vec<OcrLine>) -> OcrResult {
+    static LINK: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r#"https?://[A-Za-z0-9._~:/?#@!$&'()*+,;=%-]+"#).unwrap());
+    static EMAIL: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"[A-Za-z0-9._+-]+@[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)+").unwrap());
+    let mut result = OcrResult { lines, ..Default::default() };
+    let text = result.text();
+    let collect = |re: &Regex| {
+        let mut found: Vec<String> = re.find_iter(&text).map(|m| m.as_str().to_string()).collect();
+        found.dedup();
+        found
+    };
+    result.links = collect(&LINK);
+    result.emails = collect(&EMAIL);
+    result
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_and_processes_tsv() {
+        let row = |line: u32, word: u32, text: &str| format!("5\t1\t1\t1\t{line}\t{word}\t0\t0\t9\t9\t90\t{text}\n");
+        let tsv = [
+            row(1, 1, "Hello"),
+            row(1, 2, "https://example.com"),
+            row(2, 1, "截"),
+            row(2, 2, "图"),
+            row(3, 1, "a@b.co"),
+        ]
+        .concat();
+        let result = process(parse_tsv(&tsv));
+        assert_eq!(result.text(), "Hello https://example.com\n截图\na@b.co");
+        assert_eq!(result.links, ["https://example.com"]);
+        assert_eq!(result.emails, ["a@b.co"]);
+    }
+}
