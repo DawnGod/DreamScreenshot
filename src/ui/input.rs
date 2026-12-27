@@ -3,9 +3,9 @@
 use std::ops::Range;
 
 use gpui::{
-    App, Bounds, ClipboardKind, Context, ElementInputHandler, EntityInputHandler, EventEmitter,
-    FocusHandle, Focusable, KeyDownEvent, MouseButton, Pixels, Point, UTF16Selection, Window,
-    canvas, div, prelude::*, rgb,
+    App, Bounds, Context, ElementInputHandler, EntityInputHandler, EventEmitter, FocusHandle,
+    Focusable, KeyDownEvent, MouseButton, Pixels, Point, UTF16Selection, Window, canvas, div,
+    prelude::*, rgb,
 };
 
 use super::{MUTED, PANEL, TEXT};
@@ -50,7 +50,7 @@ impl TextField {
             }
             "enter" => cx.emit(FieldEvent::Submitted),
             "v" if event.keystroke.modifiers.secondary() => {
-                if let Some(pasted) = cx.read_clipboard(ClipboardKind::Standard).and_then(|i| i.text()) {
+                if let Some(pasted) = cx.read_from_clipboard().and_then(|i| i.text()) {
                     self.text.push_str(&pasted.replace(['\r', '\n'], " "));
                     self.changed(cx);
                 }

@@ -197,7 +197,8 @@ fn open_overlays(shots: Vec<Shot>, cx: &mut App) {
             options,
             move |window, cx| {
                 let view = cx.new(|cx| CaptureView::new(shot.image, Vec::new(), false, cx));
-                window.focus(&view.read(cx).focus, cx);
+                let focus = view.read(cx).focus.clone();
+                window.focus(&focus, cx);
                 view
             },
             |handle, cx| cx.global_mut::<AppState>().overlays.push(handle),
@@ -224,7 +225,8 @@ pub fn open_editor(image: RgbaImage, annotations: Vec<Annotation>, cx: &mut App)
         options,
         move |window, cx| {
             let view = cx.new(|cx| CaptureView::new(image, annotations, true, cx));
-            window.focus(&view.read(cx).focus, cx);
+            let focus = view.read(cx).focus.clone();
+            window.focus(&focus, cx);
             view
         },
         |_, _| {},
@@ -253,7 +255,8 @@ pub fn open_pin(content: PinContent, scale: f32, cx: &mut App) {
         options,
         move |window, cx| {
             let view = cx.new(|cx| PinView::new(content, width, height, cx));
-            window.focus(&view.read(cx).focus, cx);
+            let focus = view.read(cx).focus.clone();
+            window.focus(&focus, cx);
             view
         },
         |_, _| {},

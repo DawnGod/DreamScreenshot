@@ -12,8 +12,8 @@ pub struct Shot {
 pub fn capture_all() -> Result<Vec<Shot>> {
     let mut shots = Vec::new();
     for screen in screenshots::Screen::all()? {
-        let info = screen.display_info;
         let captured = screen.capture()?;
+        let info = screen.display_info;
         let (w, h) = (captured.width(), captured.height());
         // Rebuild from raw bytes so we do not depend on which `image` version
         // the capture crate links.
