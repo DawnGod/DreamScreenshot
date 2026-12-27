@@ -1,0 +1,96 @@
+//! A floating, draggable, zoomable reference image or note.
+
+use std::sync::Arc;
+
+use gpui::{
+    Context, FocusHandle, KeyDownEvent, MouseButton, RenderImage, ScrollWheelEvent, Window, div,
+    img, prelude::*, px, rgb, size,
+};
+use image::RgbaImage;
+
+use super::{ACCENT, BACKGROUND, TEXT};
+use crate::app::AppState;
+use crate::clipboard::{Command, Snapshot};
+use crate::imaging;
+
+pub enum PinContent {
+    Image(RgbaImage),
+    Text(String),
+}
+
+pub struct PinView {
+    pub focus: FocusHandle,
+    content: PinContent,
+    rendered: Option<Arc<RenderImage>>,
+    base: (f32, f32),
+    zoom: f32,
+}
+
+impl PinView {
+    pub fn new(content: PinContent, width: f32, height: f32, cx: &mut Context<Self>) -> Self {
+        let rendered = match &content {
+            PinContent::Image(image) => Some(imaging::render_image(image)),
+            PinContent::Text(_) => None,
+        };
+        Self { focus: cx.focus_handle(), content, rendered, base: (width, height), zoom: 1.0 }
+    }
+
+    fn key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        match event.keystroke.key.as_str() {
+            "escape" => window.remove_window(),
+            "c" if event.keystroke.modifiers.secondary() => {
+                let snapshot = match &self.content {
+                    PinContent::Image(image) => Snapshot::Image(image.clone()),
+                    PinContent::Text(text) => Snapshot::Text { text: text.clone(), html: None },
+                };
+                cx.global::<AppState>().clip.send(Command::Write(snapshot));
+            }
+            _ => {}
+        }
+    }
+
+    fn scroll(&mut self, event: &ScrollWheelEvent, window: &mut Window, cx: &mut Context<Self>) {
+        let delta = f32::from(event.delta.pixel_delta(px(20.0)).y);
+        if delta == 0.0 {
+            return;
+        }
+        self.zoom = (self.zoom * if delta > 0.0 { 1.1 } else { 0.9 }).clamp(0.2, 5.0);
+        window.resize(size(px(self.base.0 * self.zoom), px(self.base.1 * self.zoom)));
+        cx.notify();
+    }
+}
+
+impl Render for PinView {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let root = div()
+            .id("pin")
+            .size_full()
+            .border_1()
+            .border_color(rgb(ACCENT))
+            .track_focus(&self.focus)
+            .on_key_down(cx.listener(Self::key))
+            .on_scroll_wheel(cx.listener(Self::scroll))
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|this, event: &gpui::MouseDownEvent, window, cx| {
+                    window.focus(&this.focus, cx);
+                    if event.click_count >= 2 {
+                        window.remove_window();
+                    } else {
+                        window.start_window_move();
+                    }
+                }),
+            );
+        match (&self.content, &self.rendered) {
+            (_, Some(image)) => root.child(img(image.clone()).size_full()),
+            (PinContent::Text(text), None) => root
+                .overflow_y_scroll()
+                .p_3()
+                .bg(rgb(BACKGROUND))
+                .text_color(rgb(TEXT))
+                .text_sm()
+                .child(text.chars().take(5000).collect::<String>()),
+            _ => root,
+        }
+    }
+}
