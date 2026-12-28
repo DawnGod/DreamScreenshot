@@ -2,7 +2,7 @@
 //! nothing is uploaded and no temporary file is written.
 
 use std::io::Write;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::LazyLock;
 
@@ -11,8 +11,7 @@ use image::{DynamicImage, RgbaImage, imageops};
 use regex::Regex;
 
 use crate::i18n::tr;
-
-const WANTED: [&str; 4] = ["chi_sim", "chi_tra", "jpn", "eng"];
+use crate::models;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct OcrLine {
@@ -34,50 +33,42 @@ impl OcrResult {
     }
 }
 
-fn tesseract() -> Command {
-    let path = std::env::var("DREAMSHOT_TESSERACT").unwrap_or_else(|_| {
-        [
-            r"C:\Program Files\Tesseract-OCR\tesseract.exe",
-            "/opt/homebrew/bin/tesseract",
-            "/usr/local/bin/tesseract",
-        ]
-        .into_iter()
-        .find(|p| Path::new(p).exists())
-        .unwrap_or("tesseract")
-        .to_string()
-    });
-    #[allow(unused_mut)]
-    let mut command = Command::new(path);
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        command.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
+/// The Tesseract program: an override, a copy shipped beside the app, a usual
+/// install location, then `PATH`.
+pub fn engine() -> Option<PathBuf> {
+    if let Some(path) = std::env::var_os("DREAMSHOT_TESSERACT") {
+        return Some(path.into());
     }
-    command
+    let name = if cfg!(windows) { "tesseract.exe" } else { "tesseract" };
+    let bundled = models::app_dir().ok().map(|d| d.join("tesseract").join(name));
+    let per_user = std::env::var_os("LOCALAPPDATA")
+        .map(|d| PathBuf::from(d).join(r"Programs\Tesseract-OCR\tesseract.exe"));
+    let known = [
+        r"C:\Program Files\Tesseract-OCR\tesseract.exe",
+        "/opt/homebrew/bin/tesseract",
+        "/usr/local/bin/tesseract",
+    ]
+    .map(PathBuf::from);
+    let path = std::env::var_os("PATH").unwrap_or_default();
+    bundled
+        .into_iter()
+        .chain(per_user)
+        .chain(known)
+        .chain(std::env::split_paths(&path).map(|d| d.join(name)))
+        .find(|p| p.is_file())
 }
 
-fn languages() -> Result<String> {
+fn languages(folder: &Path) -> Result<String> {
     if let Ok(lang) = std::env::var("DREAMSHOT_OCR_LANG") {
         return Ok(lang);
     }
-    let output = tesseract()
-        .arg("--list-langs")
-        .output()
-        .context(tr(
-            "Tesseract not found. Install it or set DREAMSHOT_TESSERACT",
-            "未找到 Tesseract。请安装，或设置 DREAMSHOT_TESSERACT",
-        ))?;
-    let listed = String::from_utf8_lossy(&output.stdout);
-    let found: Vec<&str> = WANTED
-        .into_iter()
-        .filter(|want| listed.lines().any(|l| l.trim() == *want))
-        .collect();
+    let found = models::installed(folder);
     if found.is_empty() {
         bail!(
             "{}",
             tr(
-                "no Chinese, English or Japanese Tesseract data installed",
-                "未安装中文、英文或日文的 Tesseract 语言包",
+                "No OCR language model is installed. Open Settings and install one.",
+                "尚未安装 OCR 语言模型。请在“设置”中安装。",
             )
         );
     }
@@ -98,11 +89,22 @@ fn preprocess(img: &RgbaImage) -> DynamicImage {
 }
 
 pub fn recognize(img: &RgbaImage) -> Result<OcrResult> {
-    let languages = languages()?;
+    let app_dir = models::app_dir()?;
+    let languages = languages(&app_dir.join(models::FOLDER))?;
+    let program = engine().context(tr(
+        "Tesseract engine not found. Install it or set DREAMSHOT_TESSERACT",
+        "未找到 Tesseract 引擎。请安装，或设置 DREAMSHOT_TESSERACT",
+    ))?;
     let mut png = std::io::Cursor::new(Vec::new());
     preprocess(img).write_to(&mut png, image::ImageFormat::Png)?;
-    let mut child = tesseract()
-        .args(["stdin", "stdout", "-l", &languages, "--psm", "3", "tsv"])
+    let mut command = Command::new(program);
+    models::hide_console(&mut command);
+    let mut child = command
+        // A relative model folder avoids Tesseract's trouble with non-ASCII paths.
+        .current_dir(&app_dir)
+        .args(["stdin", "stdout", "--tessdata-dir", models::FOLDER, "-l", &languages])
+        // Not the `tsv` config file: that is only found in Tesseract's own data folder.
+        .args(["--psm", "3", "-c", "tessedit_create_tsv=1"])
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())

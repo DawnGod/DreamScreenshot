@@ -1,24 +1,29 @@
 //! Main window: clipboard history, search and privacy controls.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use std::time::Duration;
 
 use gpui::{
-    Context, Entity, ExternalPaths, KeyDownEvent, ObjectFit, RenderImage, Subscription, Window, div,
-    img, prelude::*, px, rgb,
+    Context, Entity, ExternalPaths, KeyDownEvent, MouseButton, MouseDownEvent, ObjectFit, Pixels,
+    Point, RenderImage, Subscription, Window, div, img, prelude::*, px, rgb,
 };
 
 use super::input::{FieldEvent, TextField};
 use super::pin::PinContent;
-use super::{BACKGROUND, MUTED, PANEL, TEXT, button};
+use super::{BACKGROUND, HOVER, MUTED, PANEL, TEXT, button};
 use crate::annotation::flatten;
 use crate::app::{self, AppState};
 use crate::clipboard::{Command, Snapshot, lock};
 use crate::i18n::{self, tr};
 use crate::imaging;
+use crate::models;
+use crate::ocr;
 use crate::store::{Filter, Item, Kind};
+
+const MENU_WIDTH: f32 = 160.0;
+const MENU_HEIGHT: f32 = 200.0;
 
 /// Filter, English label, Chinese label.
 const FILTERS: [(Filter, &str, &str); 5] = [
@@ -60,6 +65,10 @@ pub struct HistoryView {
     show_settings: bool,
     /// The item last copied from this window, marked in the list.
     copied: Option<i64>,
+    /// Open thumbnail context menu: the item and where it was clicked.
+    menu: Option<(i64, Point<Pixels>)>,
+    downloading: HashSet<&'static str>,
+    model_error: Option<String>,
     seen: u64,
     _subscriptions: [Subscription; 2],
 }
@@ -130,6 +139,9 @@ impl HistoryView {
             confirm_clear: None,
             show_settings: false,
             copied: None,
+            menu: None,
+            downloading: HashSet::new(),
+            model_error: None,
             seen: 0,
             _subscriptions: subscriptions,
         };
@@ -181,6 +193,41 @@ impl HistoryView {
             log::error!("could not clear history: {error}");
         }
         self.reload(cx);
+    }
+
+    fn toggle_model(&mut self, index: usize, cx: &mut Context<Self>) {
+        let model = &models::MODELS[index];
+        if self.downloading.contains(model.code) {
+            return;
+        }
+        self.model_error = None;
+        let folder = match models::app_dir() {
+            Ok(dir) => dir.join(models::FOLDER),
+            Err(error) => {
+                self.model_error = Some(format!("{error:#}"));
+                return cx.notify();
+            }
+        };
+        if models::installed(&folder).contains(&model.code) {
+            if let Err(error) = models::uninstall(model, &folder) {
+                self.model_error = Some(format!("{error:#}"));
+            }
+            return cx.notify();
+        }
+        self.downloading.insert(model.code);
+        let task = cx
+            .background_executor()
+            .spawn(async move { models::install(model, &folder).map_err(|e| format!("{e:#}")) });
+        cx.spawn(async move |this, cx| {
+            let result = task.await;
+            this.update(cx, |this, cx| {
+                this.downloading.remove(model.code);
+                this.model_error = result.err();
+                cx.notify();
+            })
+        })
+        .detach();
+        cx.notify();
     }
 
     fn act(&mut self, id: i64, action: ItemAction, cx: &mut Context<Self>) {
@@ -276,7 +323,19 @@ impl HistoryView {
         buttons = buttons.child(action("delete", tr("Delete", "删除"), ItemAction::Delete, cx));
         let mut row = div().flex().gap_2().p_2().rounded_md().bg(rgb(PANEL));
         if let Some(thumb) = self.thumbs.get(&id) {
-            row = row.child(img(thumb.clone()).w(px(120.0)).h(px(70.0)).object_fit(ObjectFit::Contain));
+            // No left-button handler on purpose: only a right click does anything.
+            let thumbnail = div()
+                .flex_none()
+                .child(img(thumb.clone()).w(px(120.0)).h(px(70.0)).object_fit(ObjectFit::Contain))
+                .on_mouse_down(
+                    MouseButton::Right,
+                    cx.listener(move |this, event: &MouseDownEvent, _, cx| {
+                        this.menu = Some((id, event.position));
+                        cx.stop_propagation();
+                        cx.notify();
+                    }),
+                );
+            row = row.child(thumbnail);
         }
         // Clicking the text of an entry copies it.
         let summary = div()
@@ -286,6 +345,103 @@ impl HistoryView {
             .child(div().text_xs().text_color(rgb(MUTED)).child(meta))
             .child(div().text_sm().max_h(px(40.0)).overflow_hidden().child(preview));
         row.child(div().flex_1().min_w_0().flex().flex_col().gap_1().child(summary).child(buttons))
+    }
+
+    fn close_menu(&mut self, cx: &mut Context<Self>) {
+        self.menu = None;
+        cx.notify();
+    }
+
+    fn context_menu(&self, id: i64, at: Point<Pixels>, window: &Window, cx: &mut Context<Self>) -> gpui::Div {
+        let view = window.viewport_size();
+        let x = f32::from(at.x).min(f32::from(view.width) - MENU_WIDTH).max(0.0);
+        let y = f32::from(at.y).min(f32::from(view.height) - MENU_HEIGHT).max(0.0);
+        let pinned = self.items.iter().any(|i| i.id == id && i.pinned);
+        let keep = if pinned { tr("Unkeep", "取消收藏") } else { tr("Keep", "收藏") };
+        let entries = [
+            ("menu-copy", tr("Copy", "复制"), ItemAction::Copy),
+            ("menu-keep", keep, ItemAction::Keep),
+            ("menu-float", tr("Float", "贴图"), ItemAction::Float),
+            ("menu-ocr", tr("OCR", "识别文字"), ItemAction::Ocr),
+            ("menu-edit", tr("Annotate", "标注"), ItemAction::Edit),
+            ("menu-delete", tr("Delete", "删除"), ItemAction::Delete),
+        ];
+        let mut menu = div()
+            .absolute()
+            .left(px(x))
+            .top(px(y))
+            .w(px(MENU_WIDTH))
+            .flex()
+            .flex_col()
+            .gap_1()
+            .p_1()
+            .rounded_md()
+            .border_1()
+            .border_color(rgb(HOVER))
+            .bg(rgb(BACKGROUND))
+            .occlude();
+        for (name, label, action) in entries {
+            menu = menu.child(button((name, id as usize), label, false).on_click(cx.listener(
+                move |this, _, _, cx| {
+                    this.close_menu(cx);
+                    this.act(id, action, cx);
+                },
+            )));
+        }
+        menu
+    }
+
+    fn model_settings(&self, cx: &mut Context<Self>) -> gpui::Div {
+        let folder = models::app_dir().map(|d| d.join(models::FOLDER));
+        let installed = folder.as_ref().map(|f| models::installed(f)).unwrap_or_default();
+        let mut section = div()
+            .flex()
+            .flex_col()
+            .gap_1()
+            .child(div().text_sm().child(tr("OCR language models", "OCR 语言模型")));
+        if let Ok(folder) = &folder {
+            section = section
+                .child(div().text_xs().text_color(rgb(MUTED)).child(folder.display().to_string()));
+        }
+        if ocr::engine().is_none() {
+            section = section.child(div().text_xs().child(tr(
+                "Tesseract engine not found. Install it, or put it in a \"tesseract\" folder beside the app.",
+                "未找到 Tesseract 引擎。请安装，或放入程序目录下的 tesseract 文件夹。",
+            )));
+        }
+        for (i, model) in models::MODELS.iter().enumerate() {
+            let present = installed.contains(&model.code);
+            let busy = self.downloading.contains(model.code);
+            let label = if busy {
+                tr("Downloading…", "下载中…")
+            } else if present {
+                tr("Uninstall", "卸载")
+            } else {
+                tr("Install", "安装")
+            };
+            let description = format!(
+                "{} · {:.1} MB{}",
+                tr(model.english, model.chinese),
+                model.bytes as f64 / 1e6,
+                if present { tr(" · installed", " · 已安装") } else { "" },
+            );
+            section = section.child(
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .gap_2()
+                    .child(div().text_sm().child(description))
+                    .child(
+                        button(("model", i), label, busy)
+                            .on_click(cx.listener(move |this, _, _, cx| this.toggle_model(i, cx))),
+                    ),
+            );
+        }
+        if let Some(error) = &self.model_error {
+            section = section.child(div().text_xs().child(error.clone()));
+        }
+        section
     }
 
     fn settings(&self, cx: &mut Context<Self>) -> gpui::Div {
@@ -343,12 +499,19 @@ impl HistoryView {
                 },
             )));
         }
-        div().flex().flex_col().gap_1().child(actions).child(self.exclude.clone()).child(rules)
+        div()
+            .flex()
+            .flex_col()
+            .gap_1()
+            .child(actions)
+            .child(self.exclude.clone())
+            .child(rules)
+            .child(self.model_settings(cx))
     }
 }
 
 impl Render for HistoryView {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let paused = cx.global::<AppState>().clip.is_paused();
         let pause_label = if paused {
             tr("Resume monitoring", "恢复监听")
@@ -408,15 +571,20 @@ impl Render for HistoryView {
         }
         let mut root = div()
             .size_full()
+            .relative()
             .flex()
             .flex_col()
             .gap_2()
             .p_3()
             .bg(rgb(BACKGROUND))
             .text_color(rgb(TEXT))
-            .on_key_down(cx.listener(|_, event: &KeyDownEvent, window, _| {
+            .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
                 if event.keystroke.key == "escape" {
-                    window.minimize_window();
+                    if this.menu.is_some() {
+                        this.close_menu(cx);
+                    } else {
+                        window.minimize_window();
+                    }
                 }
             }))
             // Drop an image file to annotate or OCR it.
@@ -435,6 +603,19 @@ impl Render for HistoryView {
         if self.show_settings {
             root = root.child(self.settings(cx));
         }
-        root.child(self.search.clone()).child(filters).child(list)
+        root = root.child(self.search.clone()).child(filters).child(list);
+        if let Some((id, at)) = self.menu {
+            // A click anywhere outside the menu closes it.
+            let backdrop = div()
+                .absolute()
+                .top_0()
+                .left_0()
+                .size_full()
+                .occlude()
+                .on_mouse_down(MouseButton::Left, cx.listener(|this, _, _, cx| this.close_menu(cx)))
+                .on_mouse_down(MouseButton::Right, cx.listener(|this, _, _, cx| this.close_menu(cx)));
+            root = root.child(backdrop).child(self.context_menu(id, at, window, cx));
+        }
+        root
     }
 }

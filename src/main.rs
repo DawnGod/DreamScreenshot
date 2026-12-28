@@ -7,6 +7,7 @@ mod capture;
 mod clipboard;
 mod i18n;
 mod imaging;
+mod models;
 mod ocr;
 mod privacy;
 mod store;

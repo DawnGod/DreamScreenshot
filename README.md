@@ -11,9 +11,10 @@ A local-first screenshot, annotation, OCR and clipboard history tool written in 
   steps, undo and redo. Stored images stay re-editable, and dropped image files can be opened.
 - **Float:** pin an image or text on top; drag to move, scroll to zoom, double-click to close.
 - **OCR:** Chinese, English and Japanese through a local Tesseract, with link and e-mail
-  extraction.
+  extraction. Language models are installed and removed in **Settings**.
 - **History:** text, HTML, images, file lists and screenshots in SQLite, with search, filters,
-  keep (pin), delete and clear. Click an entry's text to copy it.
+  keep (pin), delete and clear. Click an entry's text to copy it; right-click a thumbnail for
+  its menu.
 - **Language:** English and 简体中文. The interface follows the system language; the button
   in the main window switches it and remembers the choice.
 
@@ -34,7 +35,9 @@ A local-first screenshot, annotation, OCR and clipboard history tool written in 
 
 ## Privacy
 
-- Nothing is sent over the network. OCR pipes the image to a local Tesseract process.
+- Screenshots and history are never uploaded. OCR pipes the image to a local Tesseract
+  process. The only network access is downloading a language model when you press
+  **Install**.
 - **Pause monitoring** stops anything new entering the history, screenshots included. Content
   copied before launch or while paused is not recorded afterwards.
 - Text that looks like a private key, token, card number or password is skipped, as is
@@ -46,23 +49,25 @@ A local-first screenshot, annotation, OCR and clipboard history tool written in 
 
 ## Setup
 
-Install stable Rust and Tesseract with the `chi_sim`, `jpn` and `eng` data.
+OCR needs the Tesseract 4 or 5 engine. Language data from that installation is not used:
+open **Settings** and install the models you want. They are stored in `model/` beside the
+executable, so keep the app in a folder you can write to (not `Program Files`).
+
+- **Windows:** use the UB Mannheim installer, or copy a Tesseract folder (`tesseract.exe`
+  and its DLLs) to `tesseract/` beside the app.
+- **macOS:** `brew install tesseract`
+- **Debian / Ubuntu:** `sudo apt install tesseract-ocr`
 
 ```sh
-# macOS
-brew install tesseract tesseract-lang
-# Debian / Ubuntu
-sudo apt install tesseract-ocr tesseract-ocr-chi-sim tesseract-ocr-jpn
-# Windows: use the UB Mannheim installer and select the languages
-
 cargo run --release
 ```
 
 Linux also needs the usual GPUI development packages (fontconfig, xkbcommon, Wayland,
-Vulkan, XCB and D-Bus headers).
+Vulkan, XCB and D-Bus headers) and `curl` for model downloads.
 
 Environment overrides: `DREAMSHOT_TESSERACT` (executable path), `DREAMSHOT_OCR_LANG`
-(for example `eng+jpn`).
+(for example `eng+jpn`), `DREAMSHOT_MODEL_URL` (an HTTPS mirror of `tessdata_fast` 4.1.0;
+downloads are still checksum-verified). `curl` honours `HTTPS_PROXY`.
 
 ## Known limits
 
