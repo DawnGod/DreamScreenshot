@@ -49,7 +49,7 @@ impl TextField {
                 self.changed(cx);
             }
             "enter" => cx.emit(FieldEvent::Submitted),
-            "v" if event.keystroke.modifiers.secondary() => {
+            "v" if event.keystroke.modifiers.secondary(cx) => {
                 if let Some(pasted) = cx.read_from_clipboard().and_then(|i| i.text()) {
                     self.text.push_str(&pasted.replace(['\r', '\n'], " "));
                     self.changed(cx);

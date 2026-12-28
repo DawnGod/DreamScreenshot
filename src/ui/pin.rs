@@ -3,7 +3,7 @@
 use std::sync::Arc;
 
 use gpui::{
-    Context, FocusHandle, KeyDownEvent, MouseButton, RenderImage, ScrollWheelEvent, Window, div,
+    Context, FocusHandle, KeyDownEvent, MouseButton, RenderImage, ScrollEvent, Window, div,
     img, prelude::*, px, rgb, size,
 };
 use image::RgbaImage;
@@ -38,7 +38,7 @@ impl PinView {
     fn key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         match event.keystroke.key.as_str() {
             "escape" => window.remove_window(),
-            "c" if event.keystroke.modifiers.secondary() => {
+            "c" if event.keystroke.modifiers.secondary(cx) => {
                 let snapshot = match &self.content {
                     PinContent::Image(image) => Snapshot::Image(image.clone()),
                     PinContent::Text(text) => Snapshot::Text { text: text.clone(), html: None },
@@ -49,7 +49,7 @@ impl PinView {
         }
     }
 
-    fn scroll(&mut self, event: &ScrollWheelEvent, window: &mut Window, cx: &mut Context<Self>) {
+    fn scroll(&mut self, event: &ScrollEvent, window: &mut Window, cx: &mut Context<Self>) {
         let delta = f32::from(event.delta.pixel_delta(px(20.0)).y);
         if delta == 0.0 {
             return;
@@ -69,7 +69,7 @@ impl Render for PinView {
             .border_color(rgb(ACCENT))
             .track_focus(&self.focus)
             .on_key_down(cx.listener(Self::key))
-            .on_scroll_wheel(cx.listener(Self::scroll))
+            .on_scroll(cx.listener(Self::scroll))
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(|this, event: &gpui::MouseDownEvent, window, cx| {

@@ -53,7 +53,7 @@ fn copy(text: String, cx: &mut gpui::App) {
 }
 
 impl Render for OcrView {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
         let root = div()
             .id("ocr")
             .size_full()

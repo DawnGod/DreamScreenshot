@@ -303,11 +303,11 @@ impl CaptureView {
         match key {
             "escape" => self.close(window, cx),
             "enter" => self.finish(Action::Copy, window, cx),
-            "c" if modifiers.secondary() => self.finish(Action::Copy, window, cx),
-            "s" if modifiers.secondary() => self.finish(Action::Save, window, cx),
-            "z" if modifiers.secondary() && modifiers.shift => self.redo(window, cx),
-            "z" if modifiers.secondary() => self.undo(window, cx),
-            "y" if modifiers.secondary() => self.redo(window, cx),
+            "c" if modifiers.secondary(cx) => self.finish(Action::Copy, window, cx),
+            "s" if modifiers.secondary(cx) => self.finish(Action::Save, window, cx),
+            "z" if modifiers.secondary(cx) && modifiers.shift => self.redo(window, cx),
+            "z" if modifiers.secondary(cx) => self.undo(window, cx),
+            "y" if modifiers.secondary(cx) => self.redo(window, cx),
             _ => {}
         }
     }
