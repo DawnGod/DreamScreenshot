@@ -5,18 +5,20 @@ use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use std::time::Duration;
 
+use chrono::{DateTime, Local};
 use gpui::{
     Context, Entity, ExternalPaths, KeyDownEvent, MouseButton, MouseDownEvent, ObjectFit, Pixels,
-    Point, RenderImage, Subscription, Window, div, img, prelude::*, px, rgb,
+    Point, RenderImage, ScrollHandle, SharedString, Subscription, Window, div, img, prelude::*, px,
+    rgb,
 };
 
 use super::input::{FieldEvent, TextField};
 use super::pin::PinContent;
-use super::{BACKGROUND, HOVER, MUTED, PANEL, TEXT, button};
+use super::{ACCENT, BACKGROUND, HOVER, MUTED, PANEL, TEXT, button};
 use crate::annotation::flatten;
 use crate::app::{self, AppState};
 use crate::clipboard::{Command, Snapshot, lock};
-use crate::i18n::{self, tr};
+use crate::i18n::{self, is_chinese, tr};
 use crate::imaging;
 use crate::models;
 use crate::ocr;
@@ -43,6 +45,27 @@ fn kind_label(kind: Kind) -> &'static str {
     }
 }
 
+/// "just now", "5 min ago", "yesterday 14:03", or the date.
+fn ago(then: DateTime<Local>, now: DateTime<Local>) -> String {
+    let minutes = (now - then).num_minutes();
+    let time = then.format("%H:%M");
+    if minutes < 1 {
+        tr("just now", "刚刚").to_string()
+    } else if minutes < 60 {
+        if is_chinese() {
+            format!("{minutes} 分钟前")
+        } else {
+            format!("{minutes} min ago")
+        }
+    } else if then.date_naive() == now.date_naive() {
+        format!("{} {time}", tr("today", "今天"))
+    } else if now.date_naive().pred_opt() == Some(then.date_naive()) {
+        format!("{} {time}", tr("yesterday", "昨天"))
+    } else {
+        then.format("%Y-%m-%d %H:%M").to_string()
+    }
+}
+
 #[derive(Clone, Copy)]
 enum ItemAction {
     Copy,
@@ -65,7 +88,10 @@ pub struct HistoryView {
     show_settings: bool,
     /// The item last copied from this window, marked in the list.
     copied: Option<i64>,
-    /// Open thumbnail context menu: the item and where it was clicked.
+    /// The entry chosen with the keyboard or mouse; the first one if `None`.
+    selected: Option<i64>,
+    scroll: ScrollHandle,
+    /// Open context menu: the item and where it was clicked.
     menu: Option<(i64, Point<Pixels>)>,
     downloading: HashSet<&'static str>,
     model_error: Option<String>,
@@ -76,17 +102,23 @@ pub struct HistoryView {
 impl HistoryView {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let search = cx.new(|cx| {
-            TextField::new(|| tr("Search history (Enter copies the first result)", "搜索历史（回车复制第一条结果）"), cx)
+            TextField::new(|| tr("Search history · ↑↓ to choose · Enter to copy", "搜索历史 · ↑↓ 选择 · 回车复制"), cx)
         });
         let exclude = cx.new(|cx| {
             TextField::new(|| tr("Never record text matching… (Enter)", "不记录匹配此内容的文本…（回车添加）"), cx)
         });
         let subscriptions = [
-            cx.subscribe(&search, |this, _, event: &FieldEvent, cx| match event {
-                FieldEvent::Changed => this.reload(cx),
+            cx.subscribe_in(&search, window, |this, _, event: &FieldEvent, window, cx| match event {
+                FieldEvent::Changed => {
+                    this.selected = None;
+                    this.scroll.scroll_to_item(0);
+                    this.reload(cx);
+                }
+                // Copy and get out of the way, ready to paste.
                 FieldEvent::Submitted => {
-                    if let Some(id) = this.items.first().map(|i| i.id) {
+                    if let Some(id) = this.selected_id() {
                         this.act(id, ItemAction::Copy, cx);
+                        window.minimize_window();
                     }
                 }
             }),
@@ -110,12 +142,17 @@ impl HistoryView {
         window.focus(&focus, cx);
         // Pick up entries recorded by the clipboard thread.
         cx.spawn(async move |this, cx| {
+            let mut ticks = 0u32;
             loop {
                 cx.background_executor().timer(Duration::from_millis(400)).await;
+                ticks = ticks.wrapping_add(1);
                 let alive = this.update(cx, |this, cx| {
                     let version = cx.global::<AppState>().clip.version.load(Ordering::SeqCst);
                     if version != this.seen {
                         this.reload(cx);
+                    } else if ticks % 150 == 0 {
+                        // Once a minute, so that "5 min ago" stays true.
+                        cx.notify();
                     }
                 });
                 if alive.is_err() {
@@ -139,6 +176,8 @@ impl HistoryView {
             confirm_clear: None,
             show_settings: false,
             copied: None,
+            selected: None,
+            scroll: ScrollHandle::new(),
             menu: None,
             downloading: HashSet::new(),
             model_error: None,
@@ -147,6 +186,76 @@ impl HistoryView {
         };
         this.reload(cx);
         this
+    }
+
+    /// Bring the window forward, ready for a fresh search.
+    pub fn activate(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        window.activate_window();
+        self.search.update(cx, |field, cx| field.clear(cx));
+        self.selected = None;
+        self.menu = None;
+        self.confirm_clear = None;
+        self.scroll.scroll_to_item(0);
+        let focus = self.search.read(cx).focus.clone();
+        window.focus(&focus, cx);
+        self.reload(cx);
+    }
+
+    fn selected_index(&self) -> usize {
+        self.selected
+            .and_then(|id| self.items.iter().position(|i| i.id == id))
+            .unwrap_or(0)
+    }
+
+    fn selected_id(&self) -> Option<i64> {
+        self.items.get(self.selected_index()).map(|i| i.id)
+    }
+
+    fn step(&mut self, by: isize, cx: &mut Context<Self>) {
+        let last = self.items.len().saturating_sub(1);
+        let next = self.selected_index().saturating_add_signed(by).min(last);
+        if let Some(item) = self.items.get(next) {
+            self.selected = Some(item.id);
+            self.scroll.scroll_to_item(next);
+            cx.notify();
+        }
+    }
+
+    fn delete_selected(&mut self, cx: &mut Context<Self>) {
+        let index = self.selected_index();
+        let Some(id) = self.items.get(index).map(|i| i.id) else {
+            return;
+        };
+        // The highlight moves to the neighbour, so Delete can be repeated.
+        let neighbour = self
+            .items
+            .get(index + 1)
+            .or_else(|| index.checked_sub(1).and_then(|i| self.items.get(i)));
+        self.selected = neighbour.map(|i| i.id);
+        self.act(id, ItemAction::Delete, cx);
+    }
+
+    fn key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        // Keys typed into the other fields must not touch the history.
+        let searching = self.search.read(cx).focus.is_focused(window);
+        match event.keystroke.key.as_str() {
+            "up" if searching => self.step(-1, cx),
+            "down" if searching => self.step(1, cx),
+            "delete" if searching => self.delete_selected(cx),
+            // Escape closes the menu, then clears the search, then minimizes.
+            "escape" => {
+                if self.menu.is_some() {
+                    self.close_menu(cx);
+                } else if !self.search.read(cx).text.is_empty() {
+                    self.search.update(cx, |field, cx| field.clear(cx));
+                    self.selected = None;
+                    self.reload(cx);
+                } else {
+                    window.minimize_window();
+                }
+            }
+            _ => {}
+        }
     }
 
     fn reload(&mut self, cx: &mut Context<Self>) {
@@ -263,6 +372,7 @@ impl HistoryView {
                     log::error!("could not update history: {error}");
                 }
                 self.copied = Some(id);
+                self.selected = Some(id);
             }
             ItemAction::Float => {
                 let pinned = match image {
@@ -285,11 +395,11 @@ impl HistoryView {
         self.reload(cx);
     }
 
-    fn row(&self, item: &Item, cx: &mut Context<Self>) -> gpui::Div {
+    fn row(&self, item: &Item, selected: bool, cx: &mut Context<Self>) -> gpui::Div {
         let id = item.id;
         let is_image = matches!(item.kind, Kind::Image | Kind::Screenshot);
-        let when = chrono::DateTime::from_timestamp_millis(item.created_at)
-            .map(|t| t.with_timezone(&chrono::Local).format("%m-%d %H:%M").to_string())
+        let when = DateTime::from_timestamp_millis(item.created_at)
+            .map(|t| ago(t.with_timezone(&Local), Local::now()))
             .unwrap_or_default();
         let mut meta = format!("{} · {when}", kind_label(item.kind));
         if is_image {
@@ -321,20 +431,34 @@ impl HistoryView {
                 .child(action("edit", tr("Annotate", "标注"), ItemAction::Edit, cx));
         }
         buttons = buttons.child(action("delete", tr("Delete", "删除"), ItemAction::Delete, cx));
-        let mut row = div().flex().gap_2().p_2().rounded_md().bg(rgb(PANEL));
+        // Buttons appear on the chosen and the hovered entry, to keep the list calm.
+        let group = SharedString::from(format!("row-{id}"));
+        if !selected {
+            buttons = buttons.invisible().group_hover(group.clone(), |s| s.visible());
+        }
+        let mut row = div()
+            .group(group)
+            .flex()
+            .gap_2()
+            .p_2()
+            .rounded_md()
+            .border_1()
+            .border_color(rgb(if selected { ACCENT } else { PANEL }))
+            .bg(rgb(PANEL))
+            .on_mouse_down(
+                MouseButton::Right,
+                cx.listener(move |this, event: &MouseDownEvent, _, cx| {
+                    this.selected = Some(id);
+                    this.menu = Some((id, event.position));
+                    cx.stop_propagation();
+                    cx.notify();
+                }),
+            );
         if let Some(thumb) = self.thumbs.get(&id) {
             // No left-button handler on purpose: only a right click does anything.
             let thumbnail = div()
                 .flex_none()
-                .child(img(thumb.clone()).w(px(120.0)).h(px(70.0)).object_fit(ObjectFit::Contain))
-                .on_mouse_down(
-                    MouseButton::Right,
-                    cx.listener(move |this, event: &MouseDownEvent, _, cx| {
-                        this.menu = Some((id, event.position));
-                        cx.stop_propagation();
-                        cx.notify();
-                    }),
-                );
+                .child(img(thumb.clone()).w(px(120.0)).h(px(70.0)).object_fit(ObjectFit::Contain));
             row = row.child(thumbnail);
         }
         // Clicking the text of an entry copies it.
@@ -357,6 +481,10 @@ impl HistoryView {
         let x = f32::from(at.x).min(f32::from(view.width) - MENU_WIDTH).max(0.0);
         let y = f32::from(at.y).min(f32::from(view.height) - MENU_HEIGHT).max(0.0);
         let pinned = self.items.iter().any(|i| i.id == id && i.pinned);
+        let is_image = self
+            .items
+            .iter()
+            .any(|i| i.id == id && matches!(i.kind, Kind::Image | Kind::Screenshot));
         let keep = if pinned { tr("Unkeep", "取消收藏") } else { tr("Keep", "收藏") };
         let entries = [
             ("menu-copy", tr("Copy", "复制"), ItemAction::Copy),
@@ -381,6 +509,9 @@ impl HistoryView {
             .bg(rgb(BACKGROUND))
             .occlude();
         for (name, label, action) in entries {
+            if !is_image && matches!(action, ItemAction::Ocr | ItemAction::Edit) {
+                continue;
+            }
             menu = menu.child(button((name, id as usize), label, false).on_click(cx.listener(
                 move |this, _, _, cx| {
                     this.close_menu(cx);
@@ -555,20 +686,35 @@ impl Render for HistoryView {
             filters = filters.child(button(("filter", i), label, self.filter == filter).on_click(cx.listener(
                 move |this, _, _, cx| {
                     this.filter = filter;
+                    this.selected = None;
+                    this.scroll.scroll_to_item(0);
                     this.reload(cx);
                 },
             )));
         }
-        let mut list = div().id("list").flex_1().min_h_0().overflow_y_scroll().flex().flex_col().gap_2();
-        for item in &self.items {
-            list = list.child(self.row(item, cx));
+        let mut list = div()
+            .id("list")
+            .flex_1()
+            .min_h_0()
+            .overflow_y_scroll()
+            .track_scroll(&self.scroll)
+            .flex()
+            .flex_col()
+            .gap_2();
+        let selected = self.selected_index();
+        for (i, item) in self.items.iter().enumerate() {
+            list = list.child(self.row(item, i == selected, cx));
         }
         if self.items.is_empty() {
-            list = list.child(div().text_color(rgb(MUTED)).child(tr(
-                "Nothing here yet. Copy something or press F1.",
-                "还没有内容。复制一些内容，或按 F1 截图。",
-            )));
+            let narrowed = self.filter != Filter::All || !self.search.read(cx).text.is_empty();
+            let message = if narrowed {
+                tr("No matches. Press Esc to clear the search.", "没有匹配的内容。按 Esc 清除搜索。")
+            } else {
+                tr("Nothing here yet. Copy something or press F1.", "还没有内容。复制一些内容，或按 F1 截图。")
+            };
+            list = list.child(div().text_color(rgb(MUTED)).child(message));
         }
+        let unavailable = cx.global::<AppState>().hotkey_errors.join(", ");
         let mut root = div()
             .size_full()
             .relative()
@@ -578,15 +724,7 @@ impl Render for HistoryView {
             .p_3()
             .bg(rgb(BACKGROUND))
             .text_color(rgb(TEXT))
-            .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
-                if event.keystroke.key == "escape" {
-                    if this.menu.is_some() {
-                        this.close_menu(cx);
-                    } else {
-                        window.minimize_window();
-                    }
-                }
-            }))
+            .on_key_down(cx.listener(Self::key))
             // Drop an image file to annotate or OCR it.
             .on_drop(cx.listener(|_, paths: &ExternalPaths, _, cx| {
                 if let Some(path) = paths.paths().first() {
@@ -600,10 +738,25 @@ impl Render for HistoryView {
                 }
             }))
             .child(header);
+        if !unavailable.is_empty() {
+            let warning = format!(
+                "{}: {unavailable}",
+                tr("Shortcuts unavailable, another app may be using them", "快捷键不可用，可能被其他程序占用"),
+            );
+            root = root.child(div().text_xs().text_color(rgb(0xf59e0b)).child(warning));
+        }
         if self.show_settings {
             root = root.child(self.settings(cx));
         }
-        root = root.child(self.search.clone()).child(filters).child(list);
+        let keys = tr(
+            "F1 capture · F3 float · Ctrl+Shift+H history · ↑↓ choose · Enter copy · Del delete",
+            "F1 截图 · F3 贴图 · Ctrl+Shift+H 历史 · ↑↓ 选择 · 回车复制 · Del 删除",
+        );
+        root = root
+            .child(self.search.clone())
+            .child(filters)
+            .child(list)
+            .child(div().text_xs().text_color(rgb(MUTED)).child(keys));
         if let Some((id, at)) = self.menu {
             // A click anywhere outside the menu closes it.
             let backdrop = div()
@@ -617,5 +770,22 @@ impl Render for HistoryView {
             root = root.child(backdrop).child(self.context_menu(id, at, window, cx));
         }
         root
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use chrono::TimeZone;
+
+    #[test]
+    fn times_read_naturally() {
+        let now = Local.with_ymd_and_hms(2026, 6, 15, 12, 0, 0).unwrap();
+        let back = |minutes: i64| ago(now - chrono::TimeDelta::minutes(minutes), now);
+        assert_eq!(back(0), "just now");
+        assert_eq!(back(5), "5 min ago");
+        assert_eq!(back(180), "today 09:00");
+        assert_eq!(back(24 * 60), "yesterday 12:00");
+        assert_eq!(back(72 * 60), "2026-06-12 12:00");
     }
 }

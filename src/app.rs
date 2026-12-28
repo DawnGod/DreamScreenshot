@@ -22,10 +22,13 @@ use crate::ui::capture::CaptureView;
 use crate::ui::history::HistoryView;
 use crate::ui::pin::{PinContent, PinView};
 use crate::ui::results::OcrView;
+use crate::ui::toast;
 
 pub struct AppState {
     pub store: SharedStore,
     pub clip: ClipHandle,
+    /// Shortcuts that could not be registered, shown in the main window.
+    pub hotkey_errors: Vec<&'static str>,
     overlays: Vec<WindowHandle<CaptureView>>,
     capturing: bool,
     history: Option<WindowHandle<HistoryView>>,
@@ -49,15 +52,22 @@ pub fn run() {
         };
         i18n::init(lock(&store).setting("language").as_deref());
         let clip = clipboard::start(store.clone());
-        cx.set_global(AppState { store, clip, overlays: Vec::new(), capturing: false, history: None });
+        cx.set_global(AppState {
+            store,
+            clip,
+            hotkey_errors: Vec::new(),
+            overlays: Vec::new(),
+            capturing: false,
+            history: None,
+        });
         cx.on_window_closed(|cx, _| {
             if cx.windows().is_empty() {
                 cx.quit();
             }
         })
         .detach();
-        show_history(cx);
         register_hotkeys(cx);
+        show_history(cx);
         cx.activate(true);
     });
 }
@@ -65,14 +75,19 @@ pub fn run() {
 fn register_hotkeys(cx: &mut App) {
     let manager = match GlobalHotKeyManager::new() {
         Ok(manager) => manager,
-        Err(error) => return log::warn!("global hotkeys unavailable: {error}"),
+        Err(error) => {
+            log::warn!("global hotkeys unavailable: {error}");
+            cx.global_mut::<AppState>().hotkey_errors = vec!["F1", "F3", "Ctrl+Shift+H"];
+            return;
+        }
     };
     let capture = HotKey::new(None, Code::F1);
     let pin = HotKey::new(None, Code::F3);
     let history = HotKey::new(Some(Modifiers::CONTROL | Modifiers::SHIFT), Code::KeyH);
-    for key in [capture, pin, history] {
+    for (key, name) in [(capture, "F1"), (pin, "F3"), (history, "Ctrl+Shift+H")] {
         if let Err(error) = manager.register(key) {
-            log::warn!("could not register hotkey: {error}");
+            log::warn!("could not register {name}: {error}");
+            cx.global_mut::<AppState>().hotkey_errors.push(name);
         }
     }
     cx.spawn(async move |cx| {
@@ -87,7 +102,9 @@ fn register_hotkeys(cx: &mut App) {
                     if event.id == capture.id() {
                         start_capture(Duration::ZERO, cx);
                     } else if event.id == pin.id() {
-                        pin_clipboard(cx);
+                        if !pin_selection(cx) {
+                            pin_clipboard(cx);
+                        }
                     } else if event.id == history.id() {
                         show_history(cx);
                     }
@@ -99,7 +116,7 @@ fn register_hotkeys(cx: &mut App) {
 }
 
 /// Open a window, then hand its handle to `then`.
-fn open<V: Render + 'static>(
+pub(crate) fn open<V: Render + 'static>(
     cx: &mut App,
     options: WindowOptions,
     build: impl FnOnce(&mut Window, &mut App) -> gpui::Entity<V> + 'static,
@@ -125,7 +142,7 @@ fn titled(title: &'static str, width: f32, height: f32, cx: &mut App) -> WindowO
 
 pub fn show_history(cx: &mut App) {
     if let Some(handle) = cx.global::<AppState>().history
-        && handle.update(cx, |_, window, _| window.activate_window()).is_ok()
+        && handle.update(cx, |view, window, cx| view.activate(window, cx)).is_ok()
     {
         return;
     }
@@ -154,6 +171,8 @@ pub fn start_capture(delay: Duration, cx: &mut App) {
                 log::error!("screen capture failed: {error}");
                 cx.global_mut::<AppState>().capturing = false;
                 show_history(cx);
+                let message = format!("{}: {error}", tr("Screen capture failed", "截图失败"));
+                toast::show(message, None, cx);
             }
         });
     })
@@ -215,6 +234,20 @@ pub fn close_overlays(cx: &mut App) {
     for handle in std::mem::take(&mut state.overlays) {
         let _ = handle.update(cx, |_, window, _| window.remove_window());
     }
+}
+
+/// F3 during a capture floats the selection. False when not capturing.
+fn pin_selection(cx: &mut App) -> bool {
+    let state = cx.global::<AppState>();
+    if !state.capturing {
+        return false;
+    }
+    for handle in state.overlays.clone() {
+        if matches!(handle.update(cx, |view, window, cx| view.pin(window, cx)), Ok(true)) {
+            break;
+        }
+    }
+    true
 }
 
 /// Re-open a stored or dropped image for annotation.
@@ -280,7 +313,13 @@ pub fn pin_clipboard(cx: &mut App) {
             Some(Snapshot::Files(files)) => PinContent::Text(
                 files.iter().map(|f| f.display().to_string()).collect::<Vec<_>>().join("\n"),
             ),
-            None => return,
+            None => {
+                cx.update(|cx| {
+                    let message = tr("Nothing on the clipboard to float", "剪贴板中没有可贴图的内容");
+                    toast::show(message.to_string(), None, cx);
+                });
+                return;
+            }
         };
         cx.update(|cx| open_pin(content, 1.0, cx));
     })
@@ -290,7 +329,17 @@ pub fn pin_clipboard(cx: &mut App) {
 /// Run OCR on `image`; attach the text to history item `id` if given.
 pub fn open_ocr(image: RgbaImage, id: Option<i64>, cx: &mut App) {
     let options = titled(tr("Recognized text", "识别结果"), 620.0, 480.0, cx);
-    open(cx, options, move |_, cx| cx.new(|cx| OcrView::new(image, id, cx)), |_, _| {});
+    open(
+        cx,
+        options,
+        move |window, cx| {
+            let view = cx.new(|cx| OcrView::new(image, id, cx));
+            let focus = view.read(cx).focus.clone();
+            window.focus(&focus, cx);
+            view
+        },
+        |_, _| {},
+    );
 }
 
 /// Save a screenshot to history. The caller passes a base with redactions

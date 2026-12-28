@@ -4,7 +4,7 @@ use std::path::Path;
 use std::process;
 use std::sync::Arc;
 
-use gpui::{Context, Window, div, prelude::*, rgb};
+use gpui::{Context, FocusHandle, KeyDownEvent, Window, div, prelude::*, rgb};
 use image::RgbaImage;
 
 use super::{BACKGROUND, MUTED, TEXT, button};
@@ -16,11 +16,14 @@ use crate::ocr::{OcrResult, engine, recognize};
 use crate::privacy::sensitive_reason;
 
 pub struct OcrView {
+    pub focus: FocusHandle,
     image: Arc<RgbaImage>,
     id: Option<i64>,
     result: Option<Result<OcrResult, String>>,
     installing: bool,
     install_error: Option<String>,
+    /// The button last used to copy, marked so that the copy is visible.
+    copied: Option<(&'static str, usize)>,
 }
 
 /// The package manager command that installs Tesseract, where one can do so
@@ -85,11 +88,13 @@ fn install_engine() -> Result<(), String> {
 impl OcrView {
     pub fn new(image: RgbaImage, id: Option<i64>, cx: &mut Context<Self>) -> Self {
         let mut this = Self {
+            focus: cx.focus_handle(),
             image: Arc::new(image),
             id,
             result: None,
             installing: false,
             install_error: None,
+            copied: None,
         };
         this.run(cx);
         this
@@ -147,6 +152,26 @@ impl OcrView {
         .detach();
         cx.notify();
     }
+
+    fn take(&mut self, button: (&'static str, usize), text: String, cx: &mut Context<Self>) {
+        copy(text, cx);
+        self.copied = Some(button);
+        cx.notify();
+    }
+
+    fn key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        match event.keystroke.key.as_str() {
+            "escape" => window.remove_window(),
+            "c" if event.keystroke.modifiers.secondary(cx) => {
+                let all = match &self.result {
+                    Some(Ok(result)) => result.text(),
+                    _ => return,
+                };
+                self.take(("all", 0), all, cx);
+            }
+            _ => {}
+        }
+    }
 }
 
 /// Copy to the clipboard and, unless paused or sensitive, keep in history.
@@ -170,7 +195,9 @@ impl Render for OcrView {
             .gap_1()
             .p_3()
             .bg(rgb(BACKGROUND))
-            .text_color(rgb(TEXT));
+            .text_color(rgb(TEXT))
+            .track_focus(&self.focus)
+            .on_key_down(cx.listener(Self::key));
         let result = match &self.result {
             None => return root.child(tr("Recognizing on this computer…", "正在本机识别…")),
             Some(Err(error)) => {
@@ -206,6 +233,9 @@ impl Render for OcrView {
         } else {
             format!("{} · {average:.0}% confidence · click a line to copy it", result.languages)
         };
+        let copied = self.copied;
+        let mark = move |button: (&'static str, usize)| if copied == Some(button) { "✓ " } else { "" };
+        let all_label = format!("{}{}", mark(("all", 0)), tr("Copy all", "全部复制"));
         let mut root = root
             .child(
                 div()
@@ -213,24 +243,24 @@ impl Render for OcrView {
                     .justify_between()
                     .items_center()
                     .child(div().text_xs().text_color(rgb(MUTED)).child(note))
-                    .child(
-                        button("all", tr("Copy all", "全部复制"), true)
-                            .on_click(move |_, _, cx| copy(all.clone(), cx)),
-                    ),
+                    .child(button("all", all_label, true).on_click(cx.listener(
+                        move |this, _, _, cx| this.take(("all", 0), all.clone(), cx),
+                    ))),
             );
         let extracted = result.links.iter().chain(&result.emails);
         for (i, value) in extracted.enumerate() {
+            let label = format!("{}{} {value}", mark(("found", i)), tr("Copy", "复制"));
             let value = value.clone();
-            root = root.child(
-                button(("found", i), format!("{} {value}", tr("Copy", "复制")), false)
-                    .on_click(move |_, _, cx| copy(value.clone(), cx)),
-            );
+            root = root.child(button(("found", i), label, false).on_click(cx.listener(
+                move |this, _, _, cx| this.take(("found", i), value.clone(), cx),
+            )));
         }
         for (i, line) in result.lines.iter().enumerate() {
+            let label = format!("{}{}", mark(("line", i)), line.text);
             let value = line.text.clone();
-            root = root.child(
-                button(("line", i), line.text.clone(), false).on_click(move |_, _, cx| copy(value.clone(), cx)),
-            );
+            root = root.child(button(("line", i), label, false).on_click(cx.listener(
+                move |this, _, _, cx| this.take(("line", i), value.clone(), cx),
+            )));
         }
         root
     }

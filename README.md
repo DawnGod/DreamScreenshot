@@ -6,32 +6,51 @@ A local-first screenshot, annotation, OCR and clipboard history tool written in 
 ## Features
 
 - **Capture:** freezes every monitor; drag a region (a click selects the whole screen), then
-  move it or resize it by its eight handles.
+  move it or resize it by its eight handles. A magnifier shows the pixels, position and color
+  under the pointer while you select.
 - **Annotate:** rectangle, oval, arrow, line, pen, marker, mosaic, text (with IME), numbered
-  steps, undo and redo. Stored images stay re-editable, and dropped image files can be opened.
-- **Float:** pin an image or text on top; drag to move, scroll to zoom, double-click to close.
+  steps, undo and redo. Hover a button to see its key. Stored images stay re-editable, and
+  dropped image files can be opened.
+- **Float:** pin an image or text on top; drag to move, scroll to zoom, rotate, flip, save,
+  double-click to close.
 - **OCR:** Chinese, English and Japanese through a local Tesseract, with link and e-mail
   extraction. Language models are installed and removed in **Settings**.
 - **History:** text, HTML, images, file lists and screenshots in SQLite, with search, filters,
-  keep (pin), delete and clear. Click an entry's text to copy it; right-click a thumbnail for
-  its menu.
+  keyboard selection, keep (pin), delete and clear. Click an entry's text to copy it;
+  right-click an entry for its menu.
 - **Language:** English and 简体中文. The interface follows the system language; the button
   in the main window switches it and remembers the choice.
 
 ## Keys
 
+Anywhere:
+
 | Key | Action |
 |---|---|
 | F1 | Capture |
-| F3 | Float the clipboard content |
-| Ctrl+Shift+H | Show history |
-| Enter, Ctrl/Cmd+C, double-click | Copy the selection |
-| Ctrl/Cmd+S | Save to `Pictures/DreamScreenshot` |
-| Ctrl/Cmd+Z, Ctrl/Cmd+Shift+Z | Undo, redo |
+| F3 | Float the clipboard content; during a capture, float the selection |
+| Ctrl+Shift+H | Show history with an empty search |
+
+Capture and annotation (Cmd replaces Ctrl on macOS):
+
+| Key | Action |
+|---|---|
+| Enter, Ctrl+C, double-click | Copy the selection |
+| Ctrl+S | Save to `Pictures/DreamScreenshot` |
+| Ctrl+T, Ctrl+O | Float, or recognize the text of, the selection |
+| C, Shift+C | While selecting: copy the color under the pointer as hex, or RGB |
+| Ctrl+Z, Ctrl+Shift+Z | Undo, redo |
 | 1 to 9 | Pick an annotation tool, in toolbar order |
+| Mouse wheel | Change the stroke width while a tool is active |
 | Arrows, Shift+arrows | Move, resize the selection by one pixel |
 | Right-click | Drop the selection, then cancel |
-| Esc | Cancel capture; minimize the main window |
+| Esc | Cancel |
+
+Floating windows: Ctrl+C copy, Ctrl+S save, R / Shift+R rotate, H flip, 0 reset zoom, Esc
+close.
+
+History: ↑ ↓ choose, Enter copy and minimize, Delete remove, Esc clear the search and then
+minimize. Recognized text: Ctrl+C copy all, Esc close.
 
 ## Privacy
 

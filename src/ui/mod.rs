@@ -4,8 +4,11 @@ pub mod input;
 pub mod pin;
 pub mod results;
 pub mod selection;
+pub mod toast;
 
-use gpui::{Div, ElementId, SharedString, Stateful, div, prelude::*, rgb};
+use gpui::{
+    AnyView, App, Context, Div, ElementId, SharedString, Stateful, Window, div, prelude::*, rgb,
+};
 
 pub const BACKGROUND: u32 = 0x1e1f22;
 pub const PANEL: u32 = 0x2b2d31;
@@ -26,4 +29,26 @@ pub fn button(id: impl Into<ElementId>, label: impl Into<SharedString>, active: 
         .bg(rgb(if active { ACCENT } else { PANEL }))
         .hover(move |s| s.bg(rgb(if active { ACCENT } else { HOVER })))
         .child(label.into())
+}
+
+struct Tooltip(SharedString);
+
+impl Render for Tooltip {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        div()
+            .px_2()
+            .py_1()
+            .rounded_md()
+            .border_1()
+            .border_color(rgb(HOVER))
+            .bg(rgb(BACKGROUND))
+            .text_xs()
+            .text_color(rgb(TEXT))
+            .child(self.0.clone())
+    }
+}
+
+/// A hover hint, for `.tooltip(..)`.
+pub fn tip(text: SharedString) -> impl Fn(&mut Window, &mut App) -> AnyView + 'static {
+    move |_, cx| cx.new(|_| Tooltip(text.clone())).into()
 }

@@ -6,9 +6,9 @@ use gpui::{
     Context, FocusHandle, KeyDownEvent, MouseButton, RenderImage, ScrollEvent, Window,
     WindowControlArea, div, img, prelude::*, px, rgb, size,
 };
-use image::RgbaImage;
+use image::{RgbaImage, imageops};
 
-use super::{ACCENT, BACKGROUND, TEXT};
+use super::{ACCENT, BACKGROUND, TEXT, toast};
 use crate::app::AppState;
 use crate::clipboard::{Command, Snapshot};
 use crate::imaging;
@@ -35,15 +35,56 @@ impl PinView {
         Self { focus: cx.focus_handle(), content, rendered, base: (width, height), zoom: 1.0 }
     }
 
+    fn resize(&self, window: &mut Window) {
+        window.resize(size(px(self.base.0 * self.zoom), px(self.base.1 * self.zoom)));
+    }
+
+    /// Rotate or flip a floating image. `turns` swaps its width and height.
+    fn transform(
+        &mut self,
+        operation: fn(&RgbaImage) -> RgbaImage,
+        turns: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let PinContent::Image(image) = &mut self.content else {
+            return;
+        };
+        let next = operation(image);
+        *image = next;
+        if let Some(old) = self.rendered.replace(imaging::render_image(image)) {
+            let _ = window.drop_image(old);
+        }
+        if turns {
+            self.base = (self.base.1, self.base.0);
+            self.resize(window);
+        }
+        cx.notify();
+    }
+
     fn key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        let modifiers = event.keystroke.modifiers;
         match event.keystroke.key.as_str() {
             "escape" => window.remove_window(),
-            "c" if event.keystroke.modifiers.secondary(cx) => {
+            "c" if modifiers.secondary(cx) => {
                 let snapshot = match &self.content {
                     PinContent::Image(image) => Snapshot::Image(image.clone()),
                     PinContent::Text(text) => Snapshot::Text { text: text.clone(), html: None },
                 };
                 cx.global::<AppState>().clip.send(Command::Write(snapshot));
+            }
+            "s" if modifiers.secondary(cx) => {
+                if let PinContent::Image(image) = &self.content {
+                    toast::save_image(image, cx);
+                }
+            }
+            "r" if modifiers.shift => self.transform(imageops::rotate270, true, window, cx),
+            "r" => self.transform(imageops::rotate90, true, window, cx),
+            "h" => self.transform(imageops::flip_horizontal, false, window, cx),
+            "0" => {
+                self.zoom = 1.0;
+                self.resize(window);
+                cx.notify();
             }
             _ => {}
         }
@@ -55,7 +96,7 @@ impl PinView {
             return;
         }
         self.zoom = (self.zoom * if delta > 0.0 { 1.1 } else { 0.9 }).clamp(0.2, 5.0);
-        window.resize(size(px(self.base.0 * self.zoom), px(self.base.1 * self.zoom)));
+        self.resize(window);
         cx.notify();
     }
 }

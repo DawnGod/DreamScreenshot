@@ -4,24 +4,31 @@
 use std::sync::Arc;
 
 use gpui::{
-    Context, Entity, FocusHandle, KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent,
-    MouseUpEvent, RenderImage, Subscription, Window, div, img, prelude::*, px, rgb, rgba,
+    Context, Div, Entity, FocusHandle, KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent,
+    MouseUpEvent, RenderImage, ScrollEvent, Stateful, Subscription, Window, div, img, prelude::*,
+    px, rgb, rgba,
 };
 use image::RgbaImage;
 
 use super::input::{FieldEvent, TextField};
 use super::pin::PinContent;
 use super::selection::{self, Grip};
-use super::{ACCENT, BACKGROUND, TEXT, button};
+use super::{ACCENT, BACKGROUND, TEXT, button, tip, toast};
 use crate::annotation::{Annotation, Tool, apply, draft_layer, flatten};
 use crate::app::{self, AppState};
 use crate::clipboard::{Command, Snapshot};
 use crate::i18n::tr;
-use crate::{imaging, store};
+use crate::imaging;
 
 const TOOLBAR: f32 = 56.0;
 /// How close, in logical pixels, a click must be to grab a resize handle.
 const HANDLE_REACH: f32 = 8.0;
+/// Magnifier: image pixels shown across and down, and the size of each.
+const LOUPE_COLUMNS: i64 = 15;
+const LOUPE_ROWS: i64 = 11;
+const LOUPE_CELL: f32 = 10.0;
+/// Magnifier panel width and height.
+const LOUPE_PANEL: [f32; 2] = [166.0, 170.0];
 /// Tool, English label, Chinese label.
 const TOOLS: [(Tool, &str, &str); 9] = [
     (Tool::Rect, "Rect", "矩形"),
@@ -56,6 +63,10 @@ pub struct CaptureView {
     anchor: Option<[f32; 2]>,
     /// A move or resize in progress: what, where it began, the selection then.
     grab: Option<(Grip, [f32; 2], [f32; 4])>,
+    /// The pointer, in image pixels, for the magnifier.
+    cursor: Option<[f32; 2]>,
+    /// The color just copied from under the pointer.
+    copied: Option<String>,
     draft: Option<Annotation>,
     draft_image: Option<(u32, u32, u32, u32, Arc<RenderImage>)>,
     text: Option<(Entity<TextField>, [f32; 2], Subscription)>,
@@ -82,6 +93,8 @@ impl CaptureView {
             selection,
             anchor: None,
             grab: None,
+            cursor: None,
+            copied: None,
             draft: None,
             draft_image: None,
             text: None,
@@ -216,10 +229,17 @@ impl CaptureView {
     }
 
     fn mouse_move(&mut self, event: &MouseMoveEvent, window: &mut Window, cx: &mut Context<Self>) {
+        let at = self.point(event.position);
+        if !self.editor && self.cursor != Some(at) {
+            self.cursor = Some(at);
+            self.copied = None;
+            if self.magnifying() {
+                cx.notify();
+            }
+        }
         if event.pressed_button != Some(MouseButton::Left) {
             return;
         }
-        let at = self.point(event.position);
         if let Some((grip, from, start)) = self.grab {
             self.selection = Some(selection::drag(start, grip, at[0] - from[0], at[1] - from[1], self.extent()));
             cx.notify();
@@ -254,6 +274,16 @@ impl CaptureView {
                 self.add(draft, window, cx);
             }
         }
+    }
+
+    /// The wheel changes the stroke width while a tool is active.
+    fn scroll(&mut self, event: &ScrollEvent, _: &mut Window, cx: &mut Context<Self>) {
+        let delta = f32::from(event.delta.pixel_delta(px(20.0)).y);
+        if self.tool.is_none() || delta == 0.0 {
+            return;
+        }
+        self.width = (self.width + delta.signum()).clamp(1.0, 24.0);
+        cx.notify();
     }
 
     /// Right-click steps back: drop the text box, then the selection, then close.
@@ -315,6 +345,15 @@ impl CaptureView {
         }
     }
 
+    /// F3 during a capture: float the selection, if this overlay has one.
+    pub fn pin(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let selected = self.selection.is_some();
+        if selected {
+            self.finish(Action::Pin, window, cx);
+        }
+        selected
+    }
+
     fn finish(&mut self, action: Action, window: &mut Window, cx: &mut Context<Self>) {
         self.commit_text(window, cx);
         let Some(s) = self.selection else {
@@ -338,21 +377,107 @@ impl CaptureView {
         let id = app::record_screenshot(&base, shapes, cx);
         match action {
             Action::Copy => cx.global::<AppState>().clip.send(Command::Write(Snapshot::Image(rendered))),
-            Action::Save => {
-                let format = store_format(cx);
-                let dir = dirs::picture_dir()
-                    .or_else(dirs::home_dir)
-                    .unwrap_or_default()
-                    .join("DreamScreenshot");
-                match imaging::save(&rendered, &dir, &format) {
-                    Ok(path) => log::info!("saved {}", path.display()),
-                    Err(error) => log::error!("save failed: {error}"),
-                }
-            }
+            Action::Save => toast::save_image(&rendered, cx),
             Action::Pin => cx.defer(move |cx| app::open_pin(PinContent::Image(rendered), scale, cx)),
             Action::Ocr => cx.defer(move |cx| app::open_ocr(base, id, cx)),
         }
         self.close(window, cx);
+    }
+
+    /// Shown while choosing or adjusting the area.
+    fn magnifying(&self) -> bool {
+        !self.editor
+            && self.tool.is_none()
+            && self.text.is_none()
+            && (self.selection.is_none() || self.anchor.is_some() || self.grab.is_some())
+    }
+
+    /// The image pixel under a point, kept inside the image.
+    fn pixel(&self, at: [f32; 2]) -> (u32, u32) {
+        (
+            (at[0] as u32).min(self.base.width().saturating_sub(1)),
+            (at[1] as u32).min(self.base.height().saturating_sub(1)),
+        )
+    }
+
+    fn copy_color(&mut self, as_rgb: bool, cx: &mut Context<Self>) {
+        let Some(at) = self.cursor else {
+            return;
+        };
+        let (x, y) = self.pixel(at);
+        let [r, g, b, _] = self.base.get_pixel(x, y).0;
+        let text = if as_rgb {
+            format!("rgb({r}, {g}, {b})")
+        } else {
+            format!("#{r:02X}{g:02X}{b:02X}")
+        };
+        cx.global::<AppState>()
+            .clip
+            .send(Command::Write(Snapshot::Text { text: text.clone(), html: None }));
+        self.copied = Some(text);
+        cx.notify();
+    }
+
+    /// Enlarged pixels around the pointer, with its position and color.
+    fn magnifier(&self, at: [f32; 2], view: [f32; 2]) -> Div {
+        let (width, height) = (self.base.width() as i64, self.base.height() as i64);
+        let (x, y) = self.pixel(at);
+        let mut grid = div()
+            .relative()
+            .w(px(LOUPE_COLUMNS as f32 * LOUPE_CELL))
+            .h(px(LOUPE_ROWS as f32 * LOUPE_CELL));
+        for row in 0..LOUPE_ROWS {
+            for column in 0..LOUPE_COLUMNS {
+                let sx = i64::from(x) + column - LOUPE_COLUMNS / 2;
+                let sy = i64::from(y) + row - LOUPE_ROWS / 2;
+                let color = if (0..width).contains(&sx) && (0..height).contains(&sy) {
+                    let [r, g, b, _] = self.base.get_pixel(sx as u32, sy as u32).0;
+                    u32::from_be_bytes([0, r, g, b])
+                } else {
+                    0
+                };
+                let (left, top) = (column as f32 * LOUPE_CELL, row as f32 * LOUPE_CELL);
+                grid = grid.child(block(left, top, LOUPE_CELL, LOUPE_CELL).bg(rgb(color)));
+            }
+        }
+        let middle = [(LOUPE_COLUMNS / 2) as f32 * LOUPE_CELL, (LOUPE_ROWS / 2) as f32 * LOUPE_CELL];
+        grid = grid.child(
+            block(middle[0], middle[1], LOUPE_CELL, LOUPE_CELL)
+                .border_1()
+                .border_color(rgb(ACCENT)),
+        );
+        let [r, g, b, _] = self.base.get_pixel(x, y).0;
+        let hint = match &self.copied {
+            Some(text) => format!("✓ {text}"),
+            None => tr("C copies · Shift+C as RGB", "C 复制颜色 · Shift+C RGB").to_string(),
+        };
+        // Beside the pointer, flipping over near the right and bottom edges.
+        let place = |pointer: f32, size: f32, limit: f32| {
+            if pointer + 20.0 + size < limit {
+                pointer + 20.0
+            } else {
+                (pointer - 20.0 - size).max(0.0)
+            }
+        };
+        div()
+            .absolute()
+            .left(px(place(at[0] * self.zoom, LOUPE_PANEL[0], view[0])))
+            .top(px(place(at[1] * self.zoom, LOUPE_PANEL[1], view[1])))
+            .w(px(LOUPE_PANEL[0]))
+            .flex()
+            .flex_col()
+            .items_center()
+            .gap_1()
+            .p_1()
+            .rounded_md()
+            .border_1()
+            .border_color(rgb(ACCENT))
+            .bg(rgb(BACKGROUND))
+            .text_xs()
+            .text_color(rgb(TEXT))
+            .child(grid)
+            .child(format!("({x}, {y})  #{r:02X}{g:02X}{b:02X}"))
+            .child(hint)
     }
 
     fn key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
@@ -374,7 +499,10 @@ impl CaptureView {
             "escape" => self.close(window, cx),
             "enter" => self.finish(Action::Copy, window, cx),
             "c" if modifiers.secondary(cx) => self.finish(Action::Copy, window, cx),
+            "c" if self.magnifying() => self.copy_color(modifiers.shift, cx),
             "s" if modifiers.secondary(cx) => self.finish(Action::Save, window, cx),
+            "t" if modifiers.secondary(cx) => self.finish(Action::Pin, window, cx),
+            "o" if modifiers.secondary(cx) => self.finish(Action::Ocr, window, cx),
             "z" if modifiers.secondary(cx) && modifiers.shift => self.redo(window, cx),
             "z" if modifiers.secondary(cx) => self.undo(window, cx),
             "y" if modifiers.secondary(cx) => self.redo(window, cx),
@@ -388,13 +516,17 @@ impl CaptureView {
         }
     }
 
-    fn toolbar(&self, cx: &mut Context<Self>) -> gpui::Div {
+    fn toolbar(&self, cx: &mut Context<Self>) -> Div {
+        let primary = if cfg!(target_os = "macos") { "⌘" } else { "Ctrl+" };
         let mut bar = div().flex().flex_wrap().items_center().gap_1().p_1().rounded_md().bg(rgb(BACKGROUND));
         for (i, (tool, english, chinese)) in TOOLS.into_iter().enumerate() {
             let label = tr(english, chinese);
-            bar = bar.child(button(("tool", i), label, self.tool == Some(tool)).on_click(
-                cx.listener(move |this, _, window, cx| this.toggle_tool(tool, window, cx)),
-            ));
+            let hint = format!("{label} ({})", i + 1);
+            bar = bar.child(
+                button(("tool", i), label, self.tool == Some(tool))
+                    .tooltip(tip(hint.into()))
+                    .on_click(cx.listener(move |this, _, window, cx| this.toggle_tool(tool, window, cx))),
+            );
         }
         for (i, color) in COLORS.into_iter().enumerate() {
             bar = bar.child(
@@ -412,26 +544,50 @@ impl CaptureView {
                     })),
             );
         }
-        bar.child(button("width", format!("{}px", self.width as u32), false).on_click(cx.listener(
-            |this, _, _, cx| {
-                this.width = if this.width >= 8.0 { 2.0 } else { this.width + 2.0 };
-                cx.notify();
-            },
-        )))
-        .child(button("undo", tr("Undo", "撤销"), false).on_click(cx.listener(|t, _, w, cx| t.undo(w, cx))))
-        .child(button("redo", tr("Redo", "重做"), false).on_click(cx.listener(|t, _, w, cx| t.redo(w, cx))))
-        .child(button("ocr", tr("OCR", "识别文字"), false).on_click(cx.listener(|t, _, w, cx| t.finish(Action::Ocr, w, cx))))
-        .child(button("pin", tr("Pin", "贴图"), false).on_click(cx.listener(|t, _, w, cx| t.finish(Action::Pin, w, cx))))
-        .child(button("save", tr("Save", "保存"), false).on_click(cx.listener(|t, _, w, cx| t.finish(Action::Save, w, cx))))
-        .child(button("copy", tr("Copy", "复制"), true).on_click(cx.listener(|t, _, w, cx| t.finish(Action::Copy, w, cx))))
-        .child(button("cancel", "✕", false).on_click(cx.listener(|t, _, w, cx| t.close(w, cx))))
+        let width = format!("{}px", self.width as u32);
+        let width_hint = tr("Thickness: mouse wheel", "粗细：滚轮调节").to_string();
+        bar.child(hinted("width", &width, width_hint, false).on_click(cx.listener(|this, _, _, cx| {
+            this.width = if this.width >= 8.0 { 2.0 } else { this.width + 2.0 };
+            cx.notify();
+        })))
+        .child(
+            hinted("undo", tr("Undo", "撤销"), format!("{primary}Z"), false)
+                .on_click(cx.listener(|t, _, w, cx| t.undo(w, cx))),
+        )
+        .child(
+            hinted("redo", tr("Redo", "重做"), format!("{primary}Shift+Z"), false)
+                .on_click(cx.listener(|t, _, w, cx| t.redo(w, cx))),
+        )
+        .child(
+            hinted("ocr", tr("OCR", "识别文字"), format!("{primary}O"), false)
+                .on_click(cx.listener(|t, _, w, cx| t.finish(Action::Ocr, w, cx))),
+        )
+        .child(
+            hinted("pin", tr("Pin", "贴图"), format!("{primary}T / F3"), false)
+                .on_click(cx.listener(|t, _, w, cx| t.finish(Action::Pin, w, cx))),
+        )
+        .child(
+            hinted("save", tr("Save", "保存"), format!("{primary}S"), false)
+                .on_click(cx.listener(|t, _, w, cx| t.finish(Action::Save, w, cx))),
+        )
+        .child(
+            hinted("copy", tr("Copy", "复制"), "Enter".to_string(), true)
+                .on_click(cx.listener(|t, _, w, cx| t.finish(Action::Copy, w, cx))),
+        )
+        .child(
+            hinted("cancel", "✕", "Esc".to_string(), false)
+                .on_click(cx.listener(|t, _, w, cx| t.close(w, cx))),
+        )
     }
 }
 
-fn store_format(cx: &gpui::App) -> String {
-    let state = cx.global::<AppState>();
-    let store: std::sync::MutexGuard<'_, store::Store> = crate::clipboard::lock(&state.store);
-    store.setting("format").unwrap_or_else(|| "png".to_string())
+/// A toolbar button that names its shortcut on hover.
+fn hinted(id: &'static str, label: &str, hint: String, active: bool) -> Stateful<Div> {
+    button(id, label.to_string(), active).tooltip(tip(hint.into()))
+}
+
+fn block(x: f32, y: f32, w: f32, h: f32) -> Div {
+    div().absolute().left(px(x)).top(px(y)).w(px(w.max(0.0))).h(px(h.max(0.0)))
 }
 
 impl Render for CaptureView {
@@ -445,10 +601,8 @@ impl Render for CaptureView {
             view_w / image_w
         };
         let k = self.zoom;
-        let block = |x: f32, y: f32, w: f32, h: f32| {
-            div().absolute().left(px(x)).top(px(y)).w(px(w.max(0.0))).h(px(h.max(0.0)))
-        };
         let mut root = div()
+            .id("capture")
             .size_full()
             .relative()
             .cursor_crosshair()
@@ -459,6 +613,14 @@ impl Render for CaptureView {
             .on_mouse_down(MouseButton::Right, cx.listener(Self::right_click))
             .on_mouse_move(cx.listener(Self::mouse_move))
             .on_mouse_up(MouseButton::Left, cx.listener(Self::mouse_up))
+            .on_scroll(cx.listener(Self::scroll))
+            // Only the monitor under the pointer shows a magnifier.
+            .on_hover(cx.listener(|this, hovered: &bool, _, cx| {
+                if !*hovered {
+                    this.cursor = None;
+                    cx.notify();
+                }
+            }))
             .child(block(0.0, 0.0, image_w * k, image_h * k).child(img(self.preview.clone()).size_full()));
         if let Some((x, y, w, h, layer)) = &self.draft_image {
             root = root.child(
@@ -472,7 +634,7 @@ impl Render for CaptureView {
                 root = root.child(block(0.0, 0.0, view_w, view_h).bg(rgba(0x00000040)));
                 if self.anchor.is_none() {
                     root = root.child(
-                        block(((view_w - 460.0) / 2.0).max(0.0), 24.0, 460.0, 30.0)
+                        block(((view_w - 640.0) / 2.0).max(0.0), 24.0, 640.0, 30.0)
                             .px_3()
                             .py_1()
                             .rounded_md()
@@ -480,8 +642,8 @@ impl Render for CaptureView {
                             .text_sm()
                             .text_color(rgb(TEXT))
                             .child(tr(
-                                "Drag to select · click for full screen · right-click to cancel",
-                                "拖动选择区域 · 单击截取全屏 · 右键取消",
+                                "Drag to select · click for full screen · C copies a color · right-click to cancel",
+                                "拖动选择区域 · 单击截取全屏 · 按 C 复制颜色 · 右键取消",
                             )),
                     );
                 }
@@ -535,6 +697,11 @@ impl Render for CaptureView {
                     );
                 }
             }
+        }
+        if self.magnifying()
+            && let Some(at) = self.cursor
+        {
+            root = root.child(self.magnifier(at, [view_w, view_h]));
         }
         if let Some((field, at, _)) = &self.text {
             root = root.child(
