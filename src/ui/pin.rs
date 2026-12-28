@@ -3,8 +3,8 @@
 use std::sync::Arc;
 
 use gpui::{
-    Context, FocusHandle, KeyDownEvent, MouseButton, RenderImage, ScrollEvent, Window, div,
-    img, prelude::*, px, rgb, size,
+    Context, FocusHandle, KeyDownEvent, MouseButton, RenderImage, ScrollEvent, Window,
+    WindowControlArea, div, img, prelude::*, px, rgb, size,
 };
 use image::RgbaImage;
 
@@ -70,12 +70,16 @@ impl Render for PinView {
             .track_focus(&self.focus)
             .on_key_down(cx.listener(Self::key))
             .on_scroll(cx.listener(Self::scroll))
+            // Windows ignores `start_window_move`; it drags areas marked like this.
+            .window_control_area(WindowControlArea::Drag)
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(|this, event: &gpui::MouseDownEvent, window, cx| {
                     window.focus(&this.focus, cx);
                     if event.click_count >= 2 {
                         window.remove_window();
+                        // Keep Windows from treating this as a title bar double-click.
+                        cx.stop_propagation();
                     } else {
                         window.start_window_move();
                     }
