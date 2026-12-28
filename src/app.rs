@@ -15,6 +15,7 @@ use image::RgbaImage;
 use crate::annotation::{Annotation, flatten};
 use crate::capture::{Shot, capture_all};
 use crate::clipboard::{self, ClipHandle, Command, SharedStore, Snapshot, lock};
+use crate::i18n::{self, tr};
 use crate::imaging;
 use crate::store::{Kind, NewItem, Store};
 use crate::ui::capture::CaptureView;
@@ -46,6 +47,7 @@ pub fn run() {
                 return;
             }
         };
+        i18n::init(lock(&store).setting("language").as_deref());
         let clip = clipboard::start(store.clone());
         cx.set_global(AppState { store, clip, overlays: Vec::new(), capturing: false, history: None });
         cx.on_window_closed(|cx, _| {
@@ -219,7 +221,7 @@ pub fn close_overlays(cx: &mut App) {
 pub fn open_editor(image: RgbaImage, annotations: Vec<Annotation>, cx: &mut App) {
     let width = (image.width() as f32).clamp(640.0, 1200.0);
     let height = (image.height() as f32 + 56.0).clamp(360.0, 800.0);
-    let options = titled("Annotate", width, height, cx);
+    let options = titled(tr("Annotate", "标注"), width, height, cx);
     open(
         cx,
         options,
@@ -287,7 +289,7 @@ pub fn pin_clipboard(cx: &mut App) {
 
 /// Run OCR on `image`; attach the text to history item `id` if given.
 pub fn open_ocr(image: RgbaImage, id: Option<i64>, cx: &mut App) {
-    let options = titled("Recognized text", 620.0, 480.0, cx);
+    let options = titled(tr("Recognized text", "识别结果"), 620.0, 480.0, cx);
     open(cx, options, move |_, cx| cx.new(|cx| OcrView::new(image, id, cx)), |_, _| {});
 }
 

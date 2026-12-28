@@ -6,6 +6,7 @@ use image::RgbaImage;
 use super::{BACKGROUND, MUTED, TEXT, button};
 use crate::app::AppState;
 use crate::clipboard::{Command, Snapshot, lock, record};
+use crate::i18n::{is_chinese, tr};
 use crate::ocr::{OcrResult, recognize};
 use crate::privacy::sensitive_reason;
 
@@ -65,32 +66,37 @@ impl Render for OcrView {
             .bg(rgb(BACKGROUND))
             .text_color(rgb(TEXT));
         let result = match &self.result {
-            None => return root.child("Recognizing on this computer…"),
+            None => return root.child(tr("Recognizing on this computer…", "正在本机识别…")),
             Some(Err(error)) => return root.child(error.clone()),
             Some(Ok(result)) => result,
         };
         if result.lines.is_empty() {
-            return root.child("No text found.");
+            return root.child(tr("No text found.", "未识别到文字。"));
         }
         let average = result.lines.iter().map(|l| l.confidence).sum::<f32>() / result.lines.len() as f32;
         let all = result.text();
+        let note = if is_chinese() {
+            format!("{} · 置信度 {average:.0}% · 单击某行即可复制", result.languages)
+        } else {
+            format!("{} · {average:.0}% confidence · click a line to copy it", result.languages)
+        };
         let mut root = root
             .child(
                 div()
                     .flex()
                     .justify_between()
                     .items_center()
-                    .child(div().text_xs().text_color(rgb(MUTED)).child(format!(
-                        "{} · {average:.0}% confidence · click a line to copy it",
-                        result.languages
-                    )))
-                    .child(button("all", "Copy all", true).on_click(move |_, _, cx| copy(all.clone(), cx))),
+                    .child(div().text_xs().text_color(rgb(MUTED)).child(note))
+                    .child(
+                        button("all", tr("Copy all", "全部复制"), true)
+                            .on_click(move |_, _, cx| copy(all.clone(), cx)),
+                    ),
             );
         let extracted = result.links.iter().chain(&result.emails);
         for (i, value) in extracted.enumerate() {
             let value = value.clone();
             root = root.child(
-                button(("found", i), format!("Copy {value}"), false)
+                button(("found", i), format!("{} {value}", tr("Copy", "复制")), false)
                     .on_click(move |_, _, cx| copy(value.clone(), cx)),
             );
         }

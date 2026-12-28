@@ -5,6 +5,7 @@ mod annotation;
 mod app;
 mod capture;
 mod clipboard;
+mod i18n;
 mod imaging;
 mod ocr;
 mod privacy;

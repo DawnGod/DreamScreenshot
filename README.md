@@ -14,6 +14,8 @@ A local-first screenshot, annotation, OCR and clipboard history tool written in 
   extraction.
 - **History:** text, HTML, images, file lists and screenshots in SQLite, with search, filters,
   keep (pin), delete and clear. Click an entry's text to copy it.
+- **Language:** English and 简体中文. The interface follows the system language; the button
+  in the main window switches it and remembers the choice.
 
 ## Keys
 

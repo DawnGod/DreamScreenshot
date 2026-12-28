@@ -10,6 +10,8 @@ use anyhow::{Context as _, Result, bail};
 use image::{DynamicImage, RgbaImage, imageops};
 use regex::Regex;
 
+use crate::i18n::tr;
+
 const WANTED: [&str; 4] = ["chi_sim", "chi_tra", "jpn", "eng"];
 
 #[derive(Clone, Debug, PartialEq)]
@@ -61,14 +63,23 @@ fn languages() -> Result<String> {
     let output = tesseract()
         .arg("--list-langs")
         .output()
-        .context("Tesseract not found. Install it or set DREAMSHOT_TESSERACT")?;
+        .context(tr(
+            "Tesseract not found. Install it or set DREAMSHOT_TESSERACT",
+            "未找到 Tesseract。请安装，或设置 DREAMSHOT_TESSERACT",
+        ))?;
     let listed = String::from_utf8_lossy(&output.stdout);
     let found: Vec<&str> = WANTED
         .into_iter()
         .filter(|want| listed.lines().any(|l| l.trim() == *want))
         .collect();
     if found.is_empty() {
-        bail!("no Chinese, English or Japanese Tesseract data installed");
+        bail!(
+            "{}",
+            tr(
+                "no Chinese, English or Japanese Tesseract data installed",
+                "未安装中文、英文或日文的 Tesseract 语言包",
+            )
+        );
     }
     Ok(found.join("+"))
 }
@@ -96,7 +107,7 @@ pub fn recognize(img: &RgbaImage) -> Result<OcrResult> {
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
-        .context("failed to start Tesseract")?;
+        .context(tr("failed to start Tesseract", "无法启动 Tesseract"))?;
     child
         .stdin
         .take()
@@ -104,7 +115,11 @@ pub fn recognize(img: &RgbaImage) -> Result<OcrResult> {
         .write_all(png.get_ref())?;
     let output = child.wait_with_output()?;
     if !output.status.success() {
-        bail!("Tesseract failed: {}", String::from_utf8_lossy(&output.stderr).trim());
+        bail!(
+            "{}: {}",
+            tr("Tesseract failed", "Tesseract 运行失败"),
+            String::from_utf8_lossy(&output.stderr).trim()
+        );
     }
     let mut result = process(parse_tsv(&String::from_utf8_lossy(&output.stdout)));
     result.languages = languages;

@@ -16,16 +16,27 @@ use super::{BACKGROUND, MUTED, PANEL, TEXT, button};
 use crate::annotation::flatten;
 use crate::app::{self, AppState};
 use crate::clipboard::{Command, Snapshot, lock};
+use crate::i18n::{self, tr};
 use crate::imaging;
 use crate::store::{Filter, Item, Kind};
 
-const FILTERS: [(Filter, &str); 5] = [
-    (Filter::All, "All"),
-    (Filter::Text, "Text"),
-    (Filter::Images, "Images"),
-    (Filter::Files, "Files"),
-    (Filter::Pinned, "Kept"),
+/// Filter, English label, Chinese label.
+const FILTERS: [(Filter, &str, &str); 5] = [
+    (Filter::All, "All", "全部"),
+    (Filter::Text, "Text", "文本"),
+    (Filter::Images, "Images", "图片"),
+    (Filter::Files, "Files", "文件"),
+    (Filter::Pinned, "Kept", "已收藏"),
 ];
+
+fn kind_label(kind: Kind) -> &'static str {
+    match kind {
+        Kind::Text => tr("text", "文本"),
+        Kind::Image => tr("image", "图片"),
+        Kind::Files => tr("files", "文件"),
+        Kind::Screenshot => tr("screenshot", "截图"),
+    }
+}
 
 #[derive(Clone, Copy)]
 enum ItemAction {
@@ -55,8 +66,12 @@ pub struct HistoryView {
 
 impl HistoryView {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let search = cx.new(|cx| TextField::new("Search history (Enter copies the first result)", cx));
-        let exclude = cx.new(|cx| TextField::new("Never record text matching… (Enter)", cx));
+        let search = cx.new(|cx| {
+            TextField::new(|| tr("Search history (Enter copies the first result)", "搜索历史（回车复制第一条结果）"), cx)
+        });
+        let exclude = cx.new(|cx| {
+            TextField::new(|| tr("Never record text matching… (Enter)", "不记录匹配此内容的文本…（回车添加）"), cx)
+        });
         let subscriptions = [
             cx.subscribe(&search, |this, _, event: &FieldEvent, cx| match event {
                 FieldEvent::Changed => this.reload(cx),
@@ -229,12 +244,12 @@ impl HistoryView {
         let when = chrono::DateTime::from_timestamp_millis(item.created_at)
             .map(|t| t.with_timezone(&chrono::Local).format("%m-%d %H:%M").to_string())
             .unwrap_or_default();
-        let mut meta = format!("{} · {when}", item.kind.as_str());
+        let mut meta = format!("{} · {when}", kind_label(item.kind));
         if is_image {
             meta.push_str(&format!(" · {}×{}", item.meta.width, item.meta.height));
         }
         if self.copied == Some(id) {
-            meta.push_str(" · ✓ Copied");
+            meta.push_str(tr(" · ✓ Copied", " · ✓ 已复制"));
         }
         let preview = if is_image {
             item.meta.ocr_text.clone().unwrap_or_default()
@@ -246,18 +261,19 @@ impl HistoryView {
             button((name, id as usize), label, false)
                 .on_click(cx.listener(move |this, _, _, cx| this.act(id, kind, cx)))
         };
+        let keep = if item.pinned { tr("Unkeep", "取消收藏") } else { tr("Keep", "收藏") };
         let mut buttons = div()
             .flex()
             .gap_1()
-            .child(action("copy", "Copy", ItemAction::Copy, cx))
-            .child(action("keep", if item.pinned { "Unkeep" } else { "Keep" }, ItemAction::Keep, cx))
-            .child(action("float", "Float", ItemAction::Float, cx));
+            .child(action("copy", tr("Copy", "复制"), ItemAction::Copy, cx))
+            .child(action("keep", keep, ItemAction::Keep, cx))
+            .child(action("float", tr("Float", "贴图"), ItemAction::Float, cx));
         if is_image {
             buttons = buttons
-                .child(action("ocr", "OCR", ItemAction::Ocr, cx))
-                .child(action("edit", "Annotate", ItemAction::Edit, cx));
+                .child(action("ocr", tr("OCR", "识别文字"), ItemAction::Ocr, cx))
+                .child(action("edit", tr("Annotate", "标注"), ItemAction::Edit, cx));
         }
-        buttons = buttons.child(action("delete", "Delete", ItemAction::Delete, cx));
+        buttons = buttons.child(action("delete", tr("Delete", "删除"), ItemAction::Delete, cx));
         let mut row = div().flex().gap_2().p_2().rounded_md().bg(rgb(PANEL));
         if let Some(thumb) = self.thumbs.get(&id) {
             row = row.child(img(thumb.clone()).w(px(120.0)).h(px(70.0)).object_fit(ObjectFit::Contain));
@@ -274,11 +290,12 @@ impl HistoryView {
 
     fn settings(&self, cx: &mut Context<Self>) -> gpui::Div {
         let armed = self.confirm_clear;
+        let format = format!("{}{}", tr("Save as ", "保存格式："), self.format);
         let actions = div()
             .flex()
             .flex_wrap()
             .gap_1()
-            .child(button("format", format!("Save as {}", self.format), false).on_click(cx.listener(
+            .child(button("format", format, false).on_click(cx.listener(
                 |this, _, _, cx| {
                     this.format = match this.format.as_str() {
                         "png" => "jpg",
@@ -294,7 +311,11 @@ impl HistoryView {
             .child(
                 button(
                     "clear",
-                    if armed == Some(true) { "Confirm: clear unkept" } else { "Clear history" },
+                    if armed == Some(true) {
+                        tr("Confirm: clear unkept", "确认：清除未收藏")
+                    } else {
+                        tr("Clear history", "清除历史")
+                    },
                     armed == Some(true),
                 )
                 .on_click(cx.listener(|this, _, _, cx| this.clear(true, cx))),
@@ -302,7 +323,11 @@ impl HistoryView {
             .child(
                 button(
                     "clear-all",
-                    if armed == Some(false) { "Confirm: delete everything" } else { "Clear all" },
+                    if armed == Some(false) {
+                        tr("Confirm: delete everything", "确认：全部删除")
+                    } else {
+                        tr("Clear all", "全部清除")
+                    },
                     armed == Some(false),
                 )
                 .on_click(cx.listener(|this, _, _, cx| this.clear(false, cx))),
@@ -325,29 +350,45 @@ impl HistoryView {
 impl Render for HistoryView {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let paused = cx.global::<AppState>().clip.is_paused();
+        let pause_label = if paused {
+            tr("Resume monitoring", "恢复监听")
+        } else {
+            tr("Pause monitoring", "暂停监听")
+        };
         let header = div()
             .flex()
             .flex_wrap()
             .gap_1()
-            .child(button("capture", "Capture (F1)", true).on_click(cx.listener(|_, _, window, cx| {
-                window.minimize_window();
-                cx.defer(|cx| app::start_capture(Duration::from_millis(350), cx));
-            })))
-            .child(button("pause", if paused { "Resume monitoring" } else { "Pause monitoring" }, paused).on_click(
-                cx.listener(move |this, _, _, cx| {
-                    cx.global::<AppState>().clip.paused.store(!paused, Ordering::SeqCst);
-                    this.set_setting("paused", if paused { "false" } else { "true" }, cx);
-                    cx.notify();
-                }),
-            ))
-            .child(button("settings", "Settings", self.show_settings).on_click(cx.listener(|this, _, _, cx| {
-                this.show_settings = !this.show_settings;
-                this.confirm_clear = None;
+            .child(button("capture", tr("Capture (F1)", "截图 (F1)"), true).on_click(cx.listener(
+                |_, _, window, cx| {
+                    window.minimize_window();
+                    cx.defer(|cx| app::start_capture(Duration::from_millis(350), cx));
+                },
+            )))
+            .child(button("pause", pause_label, paused).on_click(cx.listener(move |this, _, _, cx| {
+                cx.global::<AppState>().clip.paused.store(!paused, Ordering::SeqCst);
+                this.set_setting("paused", if paused { "false" } else { "true" }, cx);
                 cx.notify();
             })))
-            .child(button("quit", "Quit", false).on_click(cx.listener(|_, _, _, cx| cx.quit())));
+            .child(button("settings", tr("Settings", "设置"), self.show_settings).on_click(cx.listener(
+                |this, _, _, cx| {
+                    this.show_settings = !this.show_settings;
+                    this.confirm_clear = None;
+                    cx.notify();
+                },
+            )))
+            // Labelled in the other language, so its readers can find it.
+            .child(button("language", tr("中文", "English"), false).on_click(cx.listener(
+                |this, _, _, cx| {
+                    i18n::set_chinese(!i18n::is_chinese());
+                    this.set_setting("language", tr("en", "zh-CN"), cx);
+                    cx.refresh_windows();
+                },
+            )))
+            .child(button("quit", tr("Quit", "退出"), false).on_click(cx.listener(|_, _, _, cx| cx.quit())));
         let mut filters = div().flex().gap_1();
-        for (i, (filter, label)) in FILTERS.into_iter().enumerate() {
+        for (i, (filter, english, chinese)) in FILTERS.into_iter().enumerate() {
+            let label = tr(english, chinese);
             filters = filters.child(button(("filter", i), label, self.filter == filter).on_click(cx.listener(
                 move |this, _, _, cx| {
                     this.filter = filter;
@@ -360,7 +401,10 @@ impl Render for HistoryView {
             list = list.child(self.row(item, cx));
         }
         if self.items.is_empty() {
-            list = list.child(div().text_color(rgb(MUTED)).child("Nothing here yet. Copy something or press F1."));
+            list = list.child(div().text_color(rgb(MUTED)).child(tr(
+                "Nothing here yet. Copy something or press F1.",
+                "还没有内容。复制一些内容，或按 F1 截图。",
+            )));
         }
         let mut root = div()
             .size_full()

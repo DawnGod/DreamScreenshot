@@ -18,7 +18,8 @@ pub enum FieldEvent {
 pub struct TextField {
     pub text: String,
     pub focus: FocusHandle,
-    placeholder: &'static str,
+    /// A function, so that it follows a change of interface language.
+    placeholder: fn() -> &'static str,
     /// Byte length of the IME composition at the end of `text`.
     marked: usize,
 }
@@ -26,7 +27,7 @@ pub struct TextField {
 impl EventEmitter<FieldEvent> for TextField {}
 
 impl TextField {
-    pub fn new(placeholder: &'static str, cx: &mut Context<Self>) -> Self {
+    pub fn new(placeholder: fn() -> &'static str, cx: &mut Context<Self>) -> Self {
         Self { text: String::new(), focus: cx.focus_handle(), placeholder, marked: 0 }
     }
 
@@ -184,7 +185,7 @@ impl Render for TextField {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let focused = self.focus.is_focused(window);
         let empty = self.text.is_empty();
-        let mut shown = if empty { self.placeholder.to_string() } else { self.text.clone() };
+        let mut shown = if empty { (self.placeholder)().to_string() } else { self.text.clone() };
         if focused && !empty {
             shown.push('|');
         }

@@ -16,21 +16,23 @@ use super::{ACCENT, BACKGROUND, TEXT, button};
 use crate::annotation::{Annotation, Tool, apply, draft_layer, flatten};
 use crate::app::{self, AppState};
 use crate::clipboard::{Command, Snapshot};
+use crate::i18n::tr;
 use crate::{imaging, store};
 
 const TOOLBAR: f32 = 56.0;
 /// How close, in logical pixels, a click must be to grab a resize handle.
 const HANDLE_REACH: f32 = 8.0;
-const TOOLS: [(Tool, &str); 9] = [
-    (Tool::Rect, "Rect"),
-    (Tool::Ellipse, "Oval"),
-    (Tool::Arrow, "Arrow"),
-    (Tool::Line, "Line"),
-    (Tool::Pen, "Pen"),
-    (Tool::Marker, "Marker"),
-    (Tool::Mosaic, "Mosaic"),
-    (Tool::Text, "Text"),
-    (Tool::Number, "1–2–3"),
+/// Tool, English label, Chinese label.
+const TOOLS: [(Tool, &str, &str); 9] = [
+    (Tool::Rect, "Rect", "矩形"),
+    (Tool::Ellipse, "Oval", "椭圆"),
+    (Tool::Arrow, "Arrow", "箭头"),
+    (Tool::Line, "Line", "直线"),
+    (Tool::Pen, "Pen", "画笔"),
+    (Tool::Marker, "Marker", "荧光笔"),
+    (Tool::Mosaic, "Mosaic", "马赛克"),
+    (Tool::Text, "Text", "文字"),
+    (Tool::Number, "1–2–3", "序号"),
 ];
 const COLORS: [u32; 6] = [0xef4444, 0xf59e0b, 0x22c55e, 0x3b82f6, 0x000000, 0xffffff];
 
@@ -187,7 +189,9 @@ impl CaptureView {
         }
         match tool {
             Tool::Text => {
-                let field = cx.new(|cx| TextField::new("Type, then press Enter", cx));
+                let field = cx.new(|cx| {
+                    TextField::new(|| tr("Type, then press Enter", "输入文字后按回车"), cx)
+                });
                 let subscription = cx.subscribe_in(&field, window, |this, _, event: &FieldEvent, window, cx| {
                     if matches!(event, FieldEvent::Submitted) {
                         this.commit_text(window, cx);
@@ -377,7 +381,7 @@ impl CaptureView {
             "left" | "right" | "up" | "down" => self.nudge(key, modifiers.shift, cx),
             // 1 to 9 pick a tool, in toolbar order.
             _ => {
-                if let Some((tool, _)) = key.parse::<usize>().ok().and_then(|n| TOOLS.get(n.checked_sub(1)?)) {
+                if let Some((tool, ..)) = key.parse::<usize>().ok().and_then(|n| TOOLS.get(n.checked_sub(1)?)) {
                     self.toggle_tool(*tool, window, cx);
                 }
             }
@@ -386,7 +390,8 @@ impl CaptureView {
 
     fn toolbar(&self, cx: &mut Context<Self>) -> gpui::Div {
         let mut bar = div().flex().flex_wrap().items_center().gap_1().p_1().rounded_md().bg(rgb(BACKGROUND));
-        for (i, (tool, label)) in TOOLS.into_iter().enumerate() {
+        for (i, (tool, english, chinese)) in TOOLS.into_iter().enumerate() {
+            let label = tr(english, chinese);
             bar = bar.child(button(("tool", i), label, self.tool == Some(tool)).on_click(
                 cx.listener(move |this, _, window, cx| this.toggle_tool(tool, window, cx)),
             ));
@@ -413,12 +418,12 @@ impl CaptureView {
                 cx.notify();
             },
         )))
-        .child(button("undo", "Undo", false).on_click(cx.listener(|t, _, w, cx| t.undo(w, cx))))
-        .child(button("redo", "Redo", false).on_click(cx.listener(|t, _, w, cx| t.redo(w, cx))))
-        .child(button("ocr", "OCR", false).on_click(cx.listener(|t, _, w, cx| t.finish(Action::Ocr, w, cx))))
-        .child(button("pin", "Pin", false).on_click(cx.listener(|t, _, w, cx| t.finish(Action::Pin, w, cx))))
-        .child(button("save", "Save", false).on_click(cx.listener(|t, _, w, cx| t.finish(Action::Save, w, cx))))
-        .child(button("copy", "Copy", true).on_click(cx.listener(|t, _, w, cx| t.finish(Action::Copy, w, cx))))
+        .child(button("undo", tr("Undo", "撤销"), false).on_click(cx.listener(|t, _, w, cx| t.undo(w, cx))))
+        .child(button("redo", tr("Redo", "重做"), false).on_click(cx.listener(|t, _, w, cx| t.redo(w, cx))))
+        .child(button("ocr", tr("OCR", "识别文字"), false).on_click(cx.listener(|t, _, w, cx| t.finish(Action::Ocr, w, cx))))
+        .child(button("pin", tr("Pin", "贴图"), false).on_click(cx.listener(|t, _, w, cx| t.finish(Action::Pin, w, cx))))
+        .child(button("save", tr("Save", "保存"), false).on_click(cx.listener(|t, _, w, cx| t.finish(Action::Save, w, cx))))
+        .child(button("copy", tr("Copy", "复制"), true).on_click(cx.listener(|t, _, w, cx| t.finish(Action::Copy, w, cx))))
         .child(button("cancel", "✕", false).on_click(cx.listener(|t, _, w, cx| t.close(w, cx))))
     }
 }
@@ -474,7 +479,10 @@ impl Render for CaptureView {
                             .bg(rgb(BACKGROUND))
                             .text_sm()
                             .text_color(rgb(TEXT))
-                            .child("Drag to select · click for full screen · right-click to cancel"),
+                            .child(tr(
+                                "Drag to select · click for full screen · right-click to cancel",
+                                "拖动选择区域 · 单击截取全屏 · 右键取消",
+                            )),
                     );
                 }
             }
