@@ -5,14 +5,15 @@ A local-first screenshot, annotation, OCR and clipboard history tool written in 
 
 ## Features
 
-- **Capture:** freezes every monitor; drag a region (a click selects the whole screen).
+- **Capture:** freezes every monitor; drag a region (a click selects the whole screen), then
+  move it or resize it by its eight handles.
 - **Annotate:** rectangle, oval, arrow, line, pen, marker, mosaic, text (with IME), numbered
   steps, undo and redo. Stored images stay re-editable, and dropped image files can be opened.
 - **Float:** pin an image or text on top; drag to move, scroll to zoom, double-click to close.
 - **OCR:** Chinese, English and Japanese through a local Tesseract, with link and e-mail
   extraction.
 - **History:** text, HTML, images, file lists and screenshots in SQLite, with search, filters,
-  keep (pin), delete and clear.
+  keep (pin), delete and clear. Click an entry's text to copy it.
 
 ## Keys
 
@@ -24,7 +25,10 @@ A local-first screenshot, annotation, OCR and clipboard history tool written in 
 | Enter, Ctrl/Cmd+C, double-click | Copy the selection |
 | Ctrl/Cmd+S | Save to `Pictures/DreamScreenshot` |
 | Ctrl/Cmd+Z, Ctrl/Cmd+Shift+Z | Undo, redo |
-| Esc | Cancel or close |
+| 1 to 9 | Pick an annotation tool, in toolbar order |
+| Arrows, Shift+arrows | Move, resize the selection by one pixel |
+| Right-click | Drop the selection, then cancel |
+| Esc | Cancel capture; minimize the main window |
 
 ## Privacy
 
@@ -61,7 +65,8 @@ Environment overrides: `DREAMSHOT_TESSERACT` (executable path), `DREAMSHOT_OCR_L
 ## Known limits
 
 - Global hotkeys work on Windows, macOS and X11, not on Wayland.
-- There is no tray icon; closing the last window quits.
+- There is no tray icon. Closing the main window minimizes it so hotkeys keep working; use
+  **Quit** to exit.
 - The history view shows the latest 100 matches; 500 unkept items are retained.
 - `screenshots` is no longer developed; its author's successor is `xcap`. Capture is isolated
   in `src/capture.rs` to make a later switch small.

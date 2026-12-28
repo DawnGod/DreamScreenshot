@@ -3,6 +3,7 @@ pub mod history;
 pub mod input;
 pub mod pin;
 pub mod results;
+pub mod selection;
 
 use gpui::{Div, ElementId, SharedString, Stateful, div, prelude::*, rgb};
 

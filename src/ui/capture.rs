@@ -11,13 +11,16 @@ use image::RgbaImage;
 
 use super::input::{FieldEvent, TextField};
 use super::pin::PinContent;
-use super::{ACCENT, BACKGROUND, button};
+use super::selection::{self, Grip};
+use super::{ACCENT, BACKGROUND, TEXT, button};
 use crate::annotation::{Annotation, Tool, apply, draft_layer, flatten};
 use crate::app::{self, AppState};
 use crate::clipboard::{Command, Snapshot};
 use crate::{imaging, store};
 
 const TOOLBAR: f32 = 56.0;
+/// How close, in logical pixels, a click must be to grab a resize handle.
+const HANDLE_REACH: f32 = 8.0;
 const TOOLS: [(Tool, &str); 9] = [
     (Tool::Rect, "Rect"),
     (Tool::Ellipse, "Oval"),
@@ -49,6 +52,8 @@ pub struct CaptureView {
     /// Selection in image pixels: x0, y0, x1, y1.
     selection: Option<[f32; 4]>,
     anchor: Option<[f32; 2]>,
+    /// A move or resize in progress: what, where it began, the selection then.
+    grab: Option<(Grip, [f32; 2], [f32; 4])>,
     draft: Option<Annotation>,
     draft_image: Option<(u32, u32, u32, u32, Arc<RenderImage>)>,
     text: Option<(Entity<TextField>, [f32; 2], Subscription)>,
@@ -74,6 +79,7 @@ impl CaptureView {
             redo: Vec::new(),
             selection,
             anchor: None,
+            grab: None,
             draft: None,
             draft_image: None,
             text: None,
@@ -120,6 +126,10 @@ impl CaptureView {
         }
     }
 
+    fn extent(&self) -> [f32; 2] {
+        [self.base.width() as f32, self.base.height() as f32]
+    }
+
     fn point(&self, position: gpui::Point<gpui::Pixels>) -> [f32; 2] {
         [
             (f32::from(position.x) / self.zoom).clamp(0.0, self.base.width() as f32),
@@ -145,11 +155,24 @@ impl CaptureView {
         self.commit_text(window, cx);
         window.focus(&self.focus, cx);
         let at = self.point(event.position);
-        let Some(tool) = self.tool else {
-            if !self.editor {
-                if event.click_count >= 2 && self.selection.is_some() {
+        // Handles resize at any time; dragging inside moves when no tool is active.
+        if !self.editor
+            && let Some(s) = self.selection
+        {
+            match selection::hit(s, at, HANDLE_REACH / self.zoom) {
+                Some(Grip::Move) if self.tool.is_none() && event.click_count >= 2 => {
                     return self.finish(Action::Copy, window, cx);
                 }
+                Some(grip) if grip != Grip::Move || self.tool.is_none() => {
+                    self.grab = Some((grip, at, s));
+                    cx.notify();
+                    return;
+                }
+                _ => {}
+            }
+        }
+        let Some(tool) = self.tool else {
+            if !self.editor {
                 self.anchor = Some(at);
                 self.selection = None;
                 cx.notify();
@@ -193,7 +216,10 @@ impl CaptureView {
             return;
         }
         let at = self.point(event.position);
-        if let Some(a) = self.anchor {
+        if let Some((grip, from, start)) = self.grab {
+            self.selection = Some(selection::drag(start, grip, at[0] - from[0], at[1] - from[1], self.extent()));
+            cx.notify();
+        } else if let Some(a) = self.anchor {
             self.selection = Some([a[0].min(at[0]), a[1].min(at[1]), a[0].max(at[0]), a[1].max(at[1])]);
             cx.notify();
         } else if let Some(mut draft) = self.draft.clone() {
@@ -208,6 +234,9 @@ impl CaptureView {
     }
 
     fn mouse_up(&mut self, _: &MouseUpEvent, window: &mut Window, cx: &mut Context<Self>) {
+        if self.grab.take().is_some() {
+            cx.notify();
+        }
         if self.anchor.take().is_some() {
             // A plain click selects the whole screen.
             if self.selection.is_none_or(|s| s[2] - s[0] < 3.0 || s[3] - s[1] < 3.0) {
@@ -221,6 +250,43 @@ impl CaptureView {
                 self.add(draft, window, cx);
             }
         }
+    }
+
+    /// Right-click steps back: drop the text box, then the selection, then close.
+    fn right_click(&mut self, _: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        if self.text.take().is_some() {
+            window.focus(&self.focus, cx);
+        } else if !self.editor {
+            if self.selection.take().is_none() {
+                return self.close(window, cx);
+            }
+            self.tool = None;
+            self.anchor = None;
+            self.grab = None;
+        }
+        cx.notify();
+    }
+
+    /// Arrow keys move the selection by one pixel; with Shift they resize it.
+    fn nudge(&mut self, key: &str, resize: bool, cx: &mut Context<Self>) {
+        let Some(s) = self.selection.filter(|_| !self.editor) else {
+            return;
+        };
+        let (dx, dy) = match key {
+            "left" => (-1.0, 0.0),
+            "right" => (1.0, 0.0),
+            "up" => (0.0, -1.0),
+            _ => (0.0, 1.0),
+        };
+        let grip = if resize { Grip::Edge(1, 1) } else { Grip::Move };
+        self.selection = Some(selection::drag(s, grip, dx, dy, self.extent()));
+        cx.notify();
+    }
+
+    fn toggle_tool(&mut self, tool: Tool, window: &mut Window, cx: &mut Context<Self>) {
+        self.commit_text(window, cx);
+        self.tool = (self.tool != Some(tool)).then_some(tool);
+        cx.notify();
     }
 
     fn undo(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -308,20 +374,22 @@ impl CaptureView {
             "z" if modifiers.secondary(cx) && modifiers.shift => self.redo(window, cx),
             "z" if modifiers.secondary(cx) => self.undo(window, cx),
             "y" if modifiers.secondary(cx) => self.redo(window, cx),
-            _ => {}
+            "left" | "right" | "up" | "down" => self.nudge(key, modifiers.shift, cx),
+            // 1 to 9 pick a tool, in toolbar order.
+            _ => {
+                if let Some((tool, _)) = key.parse::<usize>().ok().and_then(|n| TOOLS.get(n.checked_sub(1)?)) {
+                    self.toggle_tool(*tool, window, cx);
+                }
+            }
         }
     }
 
     fn toolbar(&self, cx: &mut Context<Self>) -> gpui::Div {
         let mut bar = div().flex().flex_wrap().items_center().gap_1().p_1().rounded_md().bg(rgb(BACKGROUND));
         for (i, (tool, label)) in TOOLS.into_iter().enumerate() {
-            bar = bar.child(button(("tool", i), label, self.tool == Some(tool)).on_click(cx.listener(
-                move |this, _, window, cx| {
-                    this.commit_text(window, cx);
-                    this.tool = (this.tool != Some(tool)).then_some(tool);
-                    cx.notify();
-                },
-            )));
+            bar = bar.child(button(("tool", i), label, self.tool == Some(tool)).on_click(
+                cx.listener(move |this, _, window, cx| this.toggle_tool(tool, window, cx)),
+            ));
         }
         for (i, color) in COLORS.into_iter().enumerate() {
             bar = bar.child(
@@ -378,10 +446,12 @@ impl Render for CaptureView {
         let mut root = div()
             .size_full()
             .relative()
+            .cursor_crosshair()
             .bg(rgb(BACKGROUND))
             .track_focus(&self.focus)
             .on_key_down(cx.listener(Self::key))
             .on_mouse_down(MouseButton::Left, cx.listener(Self::mouse_down))
+            .on_mouse_down(MouseButton::Right, cx.listener(Self::right_click))
             .on_mouse_move(cx.listener(Self::mouse_move))
             .on_mouse_up(MouseButton::Left, cx.listener(Self::mouse_up))
             .child(block(0.0, 0.0, image_w * k, image_h * k).child(img(self.preview.clone()).size_full()));
@@ -393,24 +463,55 @@ impl Render for CaptureView {
         }
         let dim = rgba(0x00000080);
         match self.selection {
-            None => root = root.child(block(0.0, 0.0, view_w, view_h).bg(rgba(0x00000040))),
+            None => {
+                root = root.child(block(0.0, 0.0, view_w, view_h).bg(rgba(0x00000040)));
+                if self.anchor.is_none() {
+                    root = root.child(
+                        block(((view_w - 460.0) / 2.0).max(0.0), 24.0, 460.0, 30.0)
+                            .px_3()
+                            .py_1()
+                            .rounded_md()
+                            .bg(rgb(BACKGROUND))
+                            .text_sm()
+                            .text_color(rgb(TEXT))
+                            .child("Drag to select · click for full screen · right-click to cancel"),
+                    );
+                }
+            }
             Some(s) => {
                 let [x0, y0, x1, y1] = s.map(|v| v * k);
                 if !self.editor {
+                    let mut frame = block(x0, y0, x1 - x0, y1 - y0).border_1().border_color(rgb(ACCENT));
+                    if self.tool.is_none() {
+                        frame = frame.cursor_move();
+                    }
                     root = root
                         .child(block(0.0, 0.0, view_w, y0).bg(dim))
                         .child(block(0.0, y1, view_w, view_h - y1).bg(dim))
                         .child(block(0.0, y0, x0, y1 - y0).bg(dim))
                         .child(block(x1, y0, view_w - x1, y1 - y0).bg(dim))
-                        .child(block(x0, y0, x1 - x0, y1 - y0).border_1().border_color(rgb(ACCENT)))
+                        .child(frame)
                         .child(
                             block(x0, (y0 - 22.0).max(0.0), 100.0, 20.0)
                                 .text_xs()
                                 .text_color(rgb(0xffffff))
                                 .child(format!("{:.0} × {:.0}", s[2] - s[0], s[3] - s[1])),
                         );
+                    for (h, v) in selection::HANDLES {
+                        let [hx, hy] = selection::handle_point([x0, y0, x1, y1], (h, v));
+                        let handle = block(hx - 4.0, hy - 4.0, 8.0, 8.0)
+                            .bg(rgb(0xffffff))
+                            .border_1()
+                            .border_color(rgb(ACCENT));
+                        root = root.child(match (h, v) {
+                            (0, _) => handle.cursor_ns_resize(),
+                            (_, 0) => handle.cursor_ew_resize(),
+                            _ if h == v => handle.cursor_nwse_resize(),
+                            _ => handle.cursor_nesw_resize(),
+                        });
+                    }
                 }
-                if self.anchor.is_none() {
+                if self.anchor.is_none() && self.grab.is_none() {
                     let width = view_w.min(760.0);
                     let top = if self.editor {
                         view_h - TOOLBAR
