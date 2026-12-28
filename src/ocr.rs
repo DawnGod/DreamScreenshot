@@ -7,11 +7,14 @@ use std::process::{Command, Stdio};
 use std::sync::LazyLock;
 
 use anyhow::{Context as _, Result, bail};
-use image::{DynamicImage, RgbaImage, imageops};
+use image::{DynamicImage, GrayImage, Luma, RgbaImage, imageops};
 use regex::Regex;
 
 use crate::i18n::tr;
 use crate::models;
+
+/// White space added around the image before recognition, in pixels.
+const MARGIN: u32 = 30;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct OcrLine {
@@ -75,17 +78,33 @@ fn languages(folder: &Path) -> Result<String> {
     Ok(found.join("+"))
 }
 
-/// Grayscale, dark-theme inversion and upscaling for small UI text.
+/// Grayscale, dark-theme inversion, upscaling and a margin: Tesseract misreads
+/// small UI text and text that sits close to the edge of a crop.
 fn preprocess(img: &RgbaImage) -> DynamicImage {
     let mut gray = DynamicImage::ImageRgba8(img.clone()).to_luma8();
     let total: u64 = gray.pixels().map(|p| p.0[0] as u64).sum();
-    if total / ((gray.width() * gray.height()).max(1) as u64) < 100 {
+    if total / (gray.width() as u64 * gray.height() as u64).max(1) < 100 {
         imageops::invert(&mut gray);
     }
-    if gray.width().max(gray.height()) < 2000 {
-        gray = imageops::resize(&gray, gray.width() * 2, gray.height() * 2, imageops::FilterType::CatmullRom);
+    let scale = match gray.width().max(gray.height()) {
+        0..1400 => 3,
+        1400..2600 => 2,
+        _ => 1,
+    };
+    if scale > 1 {
+        let (w, h) = (gray.width() * scale, gray.height() * scale);
+        gray = imageops::resize(&gray, w, h, imageops::FilterType::Lanczos3);
     }
-    DynamicImage::ImageLuma8(gray)
+    // Pad with the typical color along the top and bottom edges: the background.
+    let (w, h) = gray.dimensions();
+    let mut edge: Vec<u8> = (0..w)
+        .flat_map(|x| [gray.get_pixel(x, 0).0[0], gray.get_pixel(x, h - 1).0[0]])
+        .collect();
+    edge.sort_unstable();
+    let background = edge.get(edge.len() / 2).copied().unwrap_or(255);
+    let mut padded = GrayImage::from_pixel(w + 2 * MARGIN, h + 2 * MARGIN, Luma([background]));
+    imageops::replace(&mut padded, &gray, MARGIN.into(), MARGIN.into());
+    DynamicImage::ImageLuma8(padded)
 }
 
 pub fn recognize(img: &RgbaImage) -> Result<OcrResult> {
@@ -104,7 +123,7 @@ pub fn recognize(img: &RgbaImage) -> Result<OcrResult> {
         .current_dir(&app_dir)
         .args(["stdin", "stdout", "--tessdata-dir", models::FOLDER, "-l", &languages])
         // Not the `tsv` config file: that is only found in Tesseract's own data folder.
-        .args(["--psm", "3", "-c", "tessedit_create_tsv=1"])
+        .args(["--psm", "3", "--dpi", "300", "-c", "tessedit_create_tsv=1"])
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -193,6 +212,14 @@ fn process(lines: Vec<OcrLine>) -> OcrResult {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn pads_and_upscales_small_crops() {
+        let img = RgbaImage::from_pixel(40, 10, image::Rgba([255, 255, 255, 255]));
+        let out = preprocess(&img).to_luma8();
+        assert_eq!(out.dimensions(), (120 + 2 * MARGIN, 30 + 2 * MARGIN));
+        assert_eq!(out.get_pixel(0, 0).0, [255]);
+    }
 
     #[test]
     fn parses_and_processes_tsv() {
