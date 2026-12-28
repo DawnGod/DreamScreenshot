@@ -8,7 +8,7 @@ use gpui::{Context, FocusHandle, KeyDownEvent, Window, div, prelude::*, rgb};
 use image::RgbaImage;
 
 use super::{BACKGROUND, MUTED, TEXT, button};
-use crate::app::AppState;
+use crate::app::{self, AppState};
 use crate::clipboard::{Command, Snapshot, lock, record};
 use crate::i18n::{is_chinese, tr};
 use crate::models;
@@ -219,7 +219,20 @@ impl Render for OcrView {
                 if let Some(error) = &self.install_error {
                     root = root.child(error.clone());
                 }
-                return root;
+                // A way forward: install a model in Settings, then try again.
+                return root.child(
+                    div()
+                        .flex()
+                        .gap_1()
+                        .child(
+                            button("retry", tr("Try again", "重试"), false)
+                                .on_click(cx.listener(|this, _, _, cx| this.run(cx))),
+                        )
+                        .child(
+                            button("open-settings", tr("Open Settings", "打开设置"), false)
+                                .on_click(|_, _, cx| cx.defer(app::show_settings)),
+                        ),
+                );
             }
             Some(Ok(result)) => result,
         };

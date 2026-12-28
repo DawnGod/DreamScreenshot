@@ -3,7 +3,7 @@
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use chrono::{DateTime, Local};
 use gpui::{
@@ -14,7 +14,7 @@ use gpui::{
 
 use super::input::{FieldEvent, TextField};
 use super::pin::PinContent;
-use super::{ACCENT, BACKGROUND, HOVER, MUTED, PANEL, TEXT, button};
+use super::{ACCENT, BACKGROUND, HOVER, MUTED, PANEL, TEXT, button, tip, toast};
 use crate::annotation::flatten;
 use crate::app::{self, AppState};
 use crate::clipboard::{Command, Snapshot, lock};
@@ -22,10 +22,13 @@ use crate::i18n::{self, is_chinese, tr};
 use crate::imaging;
 use crate::models;
 use crate::ocr;
-use crate::store::{Filter, Item, Kind};
+use crate::store::{Filter, Item, Kind, Removed};
 
 const MENU_WIDTH: f32 = 160.0;
-const MENU_HEIGHT: f32 = 200.0;
+/// Tall enough for all six entries of an image's menu.
+const MENU_HEIGHT: f32 = 220.0;
+/// How long a deleted entry can be brought back.
+const UNDO_WINDOW: Duration = Duration::from_secs(10);
 
 /// Filter, English label, Chinese label.
 const FILTERS: [(Filter, &str, &str); 5] = [
@@ -90,6 +93,8 @@ pub struct HistoryView {
     copied: Option<i64>,
     /// The entry chosen with the keyboard or mouse; the first one if `None`.
     selected: Option<i64>,
+    /// The entry deleted last, and when, for undo.
+    removed: Option<(Removed, Instant)>,
     scroll: ScrollHandle,
     /// Open context menu: the item and where it was clicked.
     menu: Option<(i64, Point<Pixels>)>,
@@ -147,6 +152,10 @@ impl HistoryView {
                 cx.background_executor().timer(Duration::from_millis(400)).await;
                 ticks = ticks.wrapping_add(1);
                 let alive = this.update(cx, |this, cx| {
+                    if this.removed.as_ref().is_some_and(|(_, at)| at.elapsed() >= UNDO_WINDOW) {
+                        this.removed = None;
+                        cx.notify();
+                    }
                     let version = cx.global::<AppState>().clip.version.load(Ordering::SeqCst);
                     if version != this.seen {
                         this.reload(cx);
@@ -177,6 +186,7 @@ impl HistoryView {
             show_settings: false,
             copied: None,
             selected: None,
+            removed: None,
             scroll: ScrollHandle::new(),
             menu: None,
             downloading: HashSet::new(),
@@ -199,6 +209,12 @@ impl HistoryView {
         let focus = self.search.read(cx).focus.clone();
         window.focus(&focus, cx);
         self.reload(cx);
+    }
+
+    /// Show the settings panel, e.g. from the OCR window.
+    pub fn open_settings(&mut self, cx: &mut Context<Self>) {
+        self.show_settings = true;
+        cx.notify();
     }
 
     fn selected_index(&self) -> usize {
@@ -235,6 +251,19 @@ impl HistoryView {
         self.act(id, ItemAction::Delete, cx);
     }
 
+    /// Put back the entry deleted last, while it is still held.
+    fn undo_delete(&mut self, cx: &mut Context<Self>) {
+        let Some((removed, _)) = self.removed.take() else {
+            return;
+        };
+        if let Err(error) = lock(&cx.global::<AppState>().store).restore(&removed) {
+            log::error!("could not restore: {error}");
+        }
+        self.selected = Some(removed.id);
+        self.reload(cx);
+        self.scroll.scroll_to_item(self.selected_index());
+    }
+
     fn key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         // Keys typed into the other fields must not touch the history.
         let searching = self.search.read(cx).focus.is_focused(window);
@@ -242,6 +271,7 @@ impl HistoryView {
             "up" if searching => self.step(-1, cx),
             "down" if searching => self.step(1, cx),
             "delete" if searching => self.delete_selected(cx),
+            "z" if searching && event.keystroke.modifiers.secondary(cx) => self.undo_delete(cx),
             // Escape closes the menu, then clears the search, then minimizes.
             "escape" => {
                 if self.menu.is_some() {
@@ -298,6 +328,8 @@ impl HistoryView {
             return cx.notify();
         }
         self.confirm_clear = None;
+        // Clearing must not leave anything that can be brought back.
+        self.removed = None;
         if let Err(error) = lock(&cx.global::<AppState>().store).clear(keep_pinned) {
             log::error!("could not clear history: {error}");
         }
@@ -354,8 +386,10 @@ impl HistoryView {
                 }
             }
             ItemAction::Delete => {
-                if let Err(error) = lock(&state.store).delete(id) {
-                    log::error!("could not delete: {error}");
+                let removed = lock(&state.store).remove(id);
+                match removed {
+                    Ok(removed) => self.removed = removed.map(|entry| (entry, Instant::now())),
+                    Err(error) => log::error!("could not delete: {error}"),
                 }
             }
             ItemAction::Copy => {
@@ -379,7 +413,7 @@ impl HistoryView {
                     Some(image) => PinContent::Image(flatten(&image, &annotations)),
                     None => PinContent::Text(item.text),
                 };
-                cx.defer(move |cx| app::open_pin(pinned, 1.0, cx));
+                cx.defer(move |cx| app::open_pin(pinned, 1.0, None, cx));
             }
             ItemAction::Ocr => {
                 if let Some(image) = image {
@@ -665,9 +699,14 @@ impl Render for HistoryView {
                 cx.notify();
             })))
             .child(button("settings", tr("Settings", "设置"), self.show_settings).on_click(cx.listener(
-                |this, _, _, cx| {
+                |this, _, window, cx| {
                     this.show_settings = !this.show_settings;
                     this.confirm_clear = None;
+                    if !this.show_settings {
+                        // The field holding the keyboard may just have gone.
+                        let focus = this.search.read(cx).focus.clone();
+                        window.focus(&focus, cx);
+                    }
                     cx.notify();
                 },
             )))
@@ -733,7 +772,15 @@ impl Render for HistoryView {
                             let image = image.to_rgba8();
                             cx.defer(move |cx| app::open_editor(image, Vec::new(), cx));
                         }
-                        Err(error) => log::error!("cannot open {}: {error}", path.display()),
+                        Err(error) => {
+                            log::error!("cannot open {}: {error}", path.display());
+                            let name = path.file_name().unwrap_or_default().to_string_lossy();
+                            let message = format!(
+                                "{}: {name}",
+                                tr("Could not open as an image", "无法作为图片打开"),
+                            );
+                            cx.defer(move |cx| toast::show(message, None, cx));
+                        }
                     }
                 }
             }))
@@ -752,11 +799,24 @@ impl Render for HistoryView {
             "F1 capture · F3 float · Ctrl+Shift+H history · ↑↓ choose · Enter copy · Del delete",
             "F1 截图 · F3 贴图 · Ctrl+Shift+H 历史 · ↑↓ 选择 · 回车复制 · Del 删除",
         );
-        root = root
-            .child(self.search.clone())
-            .child(filters)
-            .child(list)
-            .child(div().text_xs().text_color(rgb(MUTED)).child(keys));
+        root = root.child(self.search.clone()).child(filters).child(list);
+        if self.removed.is_some() {
+            let shortcut = if cfg!(target_os = "macos") { "⌘Z" } else { "Ctrl+Z" };
+            root = root.child(
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .gap_2()
+                    .child(div().text_sm().child(tr("Entry deleted", "已删除一条记录")))
+                    .child(
+                        button("undo", tr("Undo", "撤销"), true)
+                            .tooltip(tip(shortcut.into()))
+                            .on_click(cx.listener(|this, _, _, cx| this.undo_delete(cx))),
+                    ),
+            );
+        }
+        root = root.child(div().text_xs().text_color(rgb(MUTED)).child(keys));
         if let Some((id, at)) = self.menu {
             // A click anywhere outside the menu closes it.
             let backdrop = div()

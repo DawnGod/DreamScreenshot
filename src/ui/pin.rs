@@ -36,7 +36,9 @@ impl PinView {
     }
 
     fn resize(&self, window: &mut Window) {
-        window.resize(size(px(self.base.0 * self.zoom), px(self.base.1 * self.zoom)));
+        // The one-pixel border goes around the picture, not over it.
+        let side = |length: f32| px(length * self.zoom + 2.0);
+        window.resize(size(side(self.base.0), side(self.base.1)));
     }
 
     /// Rotate or flip a floating image. `turns` swaps its width and height.
@@ -91,6 +93,10 @@ impl PinView {
     }
 
     fn scroll(&mut self, event: &ScrollEvent, window: &mut Window, cx: &mut Context<Self>) {
+        // In a note the wheel scrolls the text, so zooming takes Ctrl (Cmd on macOS).
+        if matches!(self.content, PinContent::Text(_)) && !event.modifiers.secondary(cx) {
+            return;
+        }
         let delta = f32::from(event.delta.pixel_delta(px(20.0)).y);
         if delta == 0.0 {
             return;

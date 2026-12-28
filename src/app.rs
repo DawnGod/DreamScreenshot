@@ -7,8 +7,8 @@ use std::time::Duration;
 use global_hotkey::hotkey::{Code, HotKey, Modifiers};
 use global_hotkey::{GlobalHotKeyEvent, GlobalHotKeyManager, HotKeyState};
 use gpui::{
-    App, Bounds, Global, Pixels, Render, TitlebarOptions, Window, WindowBounds, WindowHandle,
-    WindowKind, WindowOptions, point, prelude::*, px, size,
+    App, Bounds, DisplayId, EntityId, Global, Pixels, Point, Render, TitlebarOptions, Window,
+    WindowBounds, WindowHandle, WindowKind, WindowOptions, point, prelude::*, px, size,
 };
 use image::RgbaImage;
 
@@ -18,7 +18,7 @@ use crate::clipboard::{self, ClipHandle, Command, SharedStore, Snapshot, lock};
 use crate::i18n::{self, tr};
 use crate::imaging;
 use crate::store::{Kind, NewItem, Store};
-use crate::ui::capture::CaptureView;
+use crate::ui::capture::{CaptureView, TOOLBAR};
 use crate::ui::history::HistoryView;
 use crate::ui::pin::{PinContent, PinView};
 use crate::ui::results::OcrView;
@@ -35,6 +35,13 @@ pub struct AppState {
 }
 
 impl Global for AppState {}
+
+/// A spot on screen, in the terms a new window is given.
+#[derive(Clone, Copy)]
+pub struct Placement {
+    pub origin: Point<Pixels>,
+    pub display: Option<DisplayId>,
+}
 
 pub fn run() {
     gpui_platform::application().run(|cx: &mut App| {
@@ -141,8 +148,24 @@ fn titled(title: &'static str, width: f32, height: f32, cx: &mut App) -> WindowO
 }
 
 pub fn show_history(cx: &mut App) {
+    open_history(false, cx);
+}
+
+/// The main window with its settings panel open.
+pub fn show_settings(cx: &mut App) {
+    open_history(true, cx);
+}
+
+fn open_history(settings: bool, cx: &mut App) {
     if let Some(handle) = cx.global::<AppState>().history
-        && handle.update(cx, |view, window, cx| view.activate(window, cx)).is_ok()
+        && handle
+            .update(cx, |view, window, cx| {
+                view.activate(window, cx);
+                if settings {
+                    view.open_settings(cx);
+                }
+            })
+            .is_ok()
     {
         return;
     }
@@ -151,7 +174,12 @@ pub fn show_history(cx: &mut App) {
         cx,
         options,
         |window, cx| cx.new(|cx| HistoryView::new(window, cx)),
-        |handle, cx| cx.global_mut::<AppState>().history = Some(handle),
+        move |handle, cx| {
+            cx.global_mut::<AppState>().history = Some(handle);
+            if settings {
+                let _ = handle.update(cx, |view, _, cx| view.open_settings(cx));
+            }
+        },
     );
 }
 
@@ -199,13 +227,15 @@ fn open_overlays(shots: Vec<Shot>, cx: &mut App) {
                 px(shot.image.height() as f32 / shot.scale),
             ),
         });
+        let display_id = display.map(|d| d.id());
+        let place = Placement { origin: bounds.origin, display: display_id };
         let options = WindowOptions {
             window_bounds: Some(if cfg!(target_os = "linux") {
                 WindowBounds::Fullscreen(bounds)
             } else {
                 WindowBounds::Windowed(bounds)
             }),
-            display_id: display.map(|d| d.id()),
+            display_id,
             titlebar: None,
             kind: WindowKind::PopUp,
             focus: true,
@@ -217,7 +247,7 @@ fn open_overlays(shots: Vec<Shot>, cx: &mut App) {
             cx,
             options,
             move |window, cx| {
-                let view = cx.new(|cx| CaptureView::new(shot.image, Vec::new(), false, cx));
+                let view = cx.new(|cx| CaptureView::new(shot.image, Vec::new(), Some(place), cx));
                 let focus = view.read(cx).focus.clone();
                 window.focus(&focus, cx);
                 view
@@ -233,6 +263,17 @@ pub fn close_overlays(cx: &mut App) {
     state.capturing = false;
     for handle in std::mem::take(&mut state.overlays) {
         let _ = handle.update(cx, |_, window, _| window.remove_window());
+    }
+}
+
+/// Only one monitor holds the selection: drop it everywhere except `owner`.
+pub fn claim_selection(owner: EntityId, cx: &mut App) {
+    for handle in cx.global::<AppState>().overlays.clone() {
+        let _ = handle.update(cx, |view, window, cx| {
+            if cx.entity_id() != owner {
+                view.deselect(window, cx);
+            }
+        });
     }
 }
 
@@ -253,13 +294,17 @@ fn pin_selection(cx: &mut App) -> bool {
 /// Re-open a stored or dropped image for annotation.
 pub fn open_editor(image: RgbaImage, annotations: Vec<Annotation>, cx: &mut App) {
     let width = (image.width() as f32).clamp(640.0, 1200.0);
-    let height = (image.height() as f32 + 56.0).clamp(360.0, 800.0);
-    let options = titled(tr("Annotate", "标注"), width, height, cx);
+    let height = (image.height() as f32 + TOOLBAR).clamp(360.0, 800.0);
+    let options = WindowOptions {
+        // Any smaller and the toolbar would not fit.
+        window_min_size: Some(size(px(640.0), px(360.0))),
+        ..titled(tr("Annotate", "标注"), width, height, cx)
+    };
     open(
         cx,
         options,
         move |window, cx| {
-            let view = cx.new(|cx| CaptureView::new(image, annotations, true, cx));
+            let view = cx.new(|cx| CaptureView::new(image, annotations, None, cx));
             let focus = view.read(cx).focus.clone();
             window.focus(&focus, cx);
             view
@@ -268,8 +313,8 @@ pub fn open_editor(image: RgbaImage, annotations: Vec<Annotation>, cx: &mut App)
     );
 }
 
-/// Float an image or text above other windows.
-pub fn open_pin(content: PinContent, scale: f32, cx: &mut App) {
+/// Float an image or text above other windows: at `at` if given, else centred.
+pub fn open_pin(content: PinContent, scale: f32, at: Option<Placement>, cx: &mut App) {
     let (width, height) = match &content {
         PinContent::Image(img) => (
             (img.width() as f32 / scale).max(40.0),
@@ -277,9 +322,18 @@ pub fn open_pin(content: PinContent, scale: f32, cx: &mut App) {
         ),
         PinContent::Text(_) => (420.0, 260.0),
     };
-    let bounds = Bounds::centered(None, size(px(width), px(height)), cx);
+    // One more pixel all round for the border, so the picture stays 1:1.
+    let framed = size(px(width + 2.0), px(height + 2.0));
+    let (bounds, display_id) = match at {
+        Some(at) => {
+            let origin = point(at.origin.x - px(1.0), at.origin.y - px(1.0));
+            (Bounds { origin, size: framed }, at.display)
+        }
+        None => (Bounds::centered(None, framed, cx), None),
+    };
     let options = WindowOptions {
         window_bounds: Some(WindowBounds::Windowed(bounds)),
+        display_id,
         titlebar: None,
         kind: WindowKind::PopUp,
         focus: true,
@@ -321,7 +375,7 @@ pub fn pin_clipboard(cx: &mut App) {
                 return;
             }
         };
-        cx.update(|cx| open_pin(content, 1.0, cx));
+        cx.update(|cx| open_pin(content, 1.0, None, cx));
     })
     .detach();
 }

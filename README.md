@@ -9,15 +9,16 @@ A local-first screenshot, annotation, OCR and clipboard history tool written in 
   move it or resize it by its eight handles. A magnifier shows the pixels, position and color
   under the pointer while you select.
 - **Annotate:** rectangle, oval, arrow, line, pen, marker, mosaic, text (with IME), numbered
-  steps, undo and redo. Hover a button to see its key. Stored images stay re-editable, and
-  dropped image files can be opened.
-- **Float:** pin an image or text on top; drag to move, scroll to zoom, rotate, flip, save,
-  double-click to close.
+  steps, undo and redo. Hover a button to see its key. The color and thickness are
+  remembered. Stored images stay re-editable, and dropped image files can be opened; that
+  window stays open when you copy or save.
+- **Float:** pin an image or text on top. A captured area floats where it was taken. Drag to
+  move, scroll to zoom, rotate, flip, save, double-click to close.
 - **OCR:** Chinese, English and Japanese through a local Tesseract, with link and e-mail
   extraction. Language models are installed and removed in **Settings**.
 - **History:** text, HTML, images, file lists and screenshots in SQLite, with search, filters,
-  keyboard selection, keep (pin), delete and clear. Click an entry's text to copy it;
-  right-click an entry for its menu.
+  keyboard selection, keep (pin), delete and clear. A deleted entry can be brought back for
+  ten seconds. Click an entry's text to copy it; right-click an entry for its menu.
 - **Language:** English and 简体中文. The interface follows the system language; the button
   in the main window switches it and remembers the choice.
 
@@ -47,10 +48,10 @@ Capture and annotation (Cmd replaces Ctrl on macOS):
 | Esc | Cancel |
 
 Floating windows: Ctrl+C copy, Ctrl+S save, R / Shift+R rotate, H flip, 0 reset zoom, Esc
-close.
+close. In a text note the wheel scrolls, and Ctrl+wheel zooms.
 
-History: ↑ ↓ choose, Enter copy and minimize, Delete remove, Esc clear the search and then
-minimize. Recognized text: Ctrl+C copy all, Esc close.
+History: ↑ ↓ choose, Enter copy and minimize, Delete remove, Ctrl+Z undo a delete, Esc clear
+the search and then minimize. Recognized text: Ctrl+C copy all, Esc close.
 
 ## Privacy
 

@@ -5,8 +5,8 @@ use std::sync::Arc;
 
 use gpui::{
     Context, Div, Entity, FocusHandle, KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent,
-    MouseUpEvent, RenderImage, ScrollEvent, Stateful, Subscription, Window, div, img, prelude::*,
-    px, rgb, rgba,
+    MouseUpEvent, RenderImage, ScrollEvent, Stateful, Subscription, Window, div, img, point,
+    prelude::*, px, rgb, rgba,
 };
 use image::RgbaImage;
 
@@ -15,12 +15,15 @@ use super::pin::PinContent;
 use super::selection::{self, Grip};
 use super::{ACCENT, BACKGROUND, TEXT, button, tip, toast};
 use crate::annotation::{Annotation, Tool, apply, draft_layer, flatten};
-use crate::app::{self, AppState};
-use crate::clipboard::{Command, Snapshot};
+use crate::app::{self, AppState, Placement};
+use crate::clipboard::{Command, Snapshot, lock};
 use crate::i18n::tr;
 use crate::imaging;
 
-const TOOLBAR: f32 = 56.0;
+/// Height kept free for the two rows of the toolbar.
+pub const TOOLBAR: f32 = 80.0;
+/// Room the toolbar is laid out in; both rows fit in either language.
+const TOOLBAR_WIDTH: f32 = 640.0;
 /// How close, in logical pixels, a click must be to grab a resize handle.
 const HANDLE_REACH: f32 = 8.0;
 /// Magnifier: image pixels shown across and down, and the size of each.
@@ -74,15 +77,32 @@ pub struct CaptureView {
     color: usize,
     width: f32,
     editor: bool,
+    /// Where the overlay is on screen; `None` in the editor.
+    place: Option<Placement>,
     /// Logical pixels per image pixel, updated on every render.
     zoom: f32,
 }
 
 impl CaptureView {
-    pub fn new(base: RgbaImage, annotations: Vec<Annotation>, editor: bool, cx: &mut Context<Self>) -> Self {
+    /// `place` is where a capture overlay sits; without one this is the editor.
+    pub fn new(
+        base: RgbaImage,
+        annotations: Vec<Annotation>,
+        place: Option<Placement>,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let editor = place.is_none();
         let painted = flatten(&base, &annotations);
         let preview = imaging::render_image(&painted);
         let selection = editor.then(|| [0.0, 0.0, base.width() as f32, base.height() as f32]);
+        // The color and thickness used last time.
+        let (color, width) = {
+            let store = lock(&cx.global::<AppState>().store);
+            (
+                store.setting("color").and_then(|s| s.parse::<usize>().ok()),
+                store.setting("width").and_then(|s| s.parse::<f32>().ok()),
+            )
+        };
         Self {
             focus: cx.focus_handle(),
             base,
@@ -98,10 +118,12 @@ impl CaptureView {
             draft: None,
             draft_image: None,
             text: None,
-            tool: None,
-            color: 0,
-            width: 4.0,
+            // The editor is opened to mark something up, so a drag draws at once.
+            tool: editor.then_some(Tool::Rect),
+            color: color.filter(|i| *i < COLORS.len()).unwrap_or(0),
+            width: width.unwrap_or(4.0).clamp(1.0, 24.0),
             editor,
+            place,
             zoom: 1.0,
         }
     }
@@ -186,10 +208,14 @@ impl CaptureView {
                 _ => {}
             }
         }
-        let Some(tool) = self.tool else {
+        // A tool only draws inside a selection, so without one a drag selects.
+        let Some(tool) = self.tool.filter(|_| self.selection.is_some()) else {
             if !self.editor {
                 self.anchor = Some(at);
                 self.selection = None;
+                // Only one monitor holds the selection.
+                let owner = cx.entity_id();
+                cx.defer(move |cx| app::claim_selection(owner, cx));
                 cx.notify();
             }
             return;
@@ -283,7 +309,18 @@ impl CaptureView {
             return;
         }
         self.width = (self.width + delta.signum()).clamp(1.0, 24.0);
+        self.remember_style(cx);
         cx.notify();
+    }
+
+    /// Keep the color and thickness for the next capture.
+    fn remember_style(&self, cx: &mut Context<Self>) {
+        let store = lock(&cx.global::<AppState>().store);
+        for (key, value) in [("color", self.color.to_string()), ("width", self.width.to_string())] {
+            if let Err(error) = store.set_setting(key, &value) {
+                log::warn!("could not save the drawing {key}: {error}");
+            }
+        }
     }
 
     /// Right-click steps back: drop the text box, then the selection, then close.
@@ -354,6 +391,18 @@ impl CaptureView {
         selected
     }
 
+    /// Another monitor took the selection over. Finished marks stay.
+    pub fn deselect(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.selection.is_none() {
+            return;
+        }
+        self.commit_text(window, cx);
+        self.selection = None;
+        self.anchor = None;
+        self.grab = None;
+        cx.notify();
+    }
+
     fn finish(&mut self, action: Action, window: &mut Window, cx: &mut Context<Self>) {
         self.commit_text(window, cx);
         let Some(s) = self.selection else {
@@ -374,12 +423,25 @@ impl CaptureView {
         }
         let rendered = flatten(&base, &shapes);
         let scale = if self.editor { 1.0 } else { self.zoom.recip().max(1.0) };
+        // A capture floats right where it was taken.
+        let at = self.place.map(|place| Placement {
+            origin: point(place.origin.x + px(x * self.zoom), place.origin.y + px(y * self.zoom)),
+            ..place
+        });
         let id = app::record_screenshot(&base, shapes, cx);
         match action {
             Action::Copy => cx.global::<AppState>().clip.send(Command::Write(Snapshot::Image(rendered))),
             Action::Save => toast::save_image(&rendered, cx),
-            Action::Pin => cx.defer(move |cx| app::open_pin(PinContent::Image(rendered), scale, cx)),
+            Action::Pin => cx.defer(move |cx| app::open_pin(PinContent::Image(rendered), scale, at, cx)),
             Action::Ocr => cx.defer(move |cx| app::open_ocr(base, id, cx)),
+        }
+        // The editor holds a picture being worked on: copying or saving keeps it open.
+        if self.editor && matches!(action, Action::Copy | Action::Save) {
+            if matches!(action, Action::Copy) {
+                let message = tr("Copied to clipboard", "已复制到剪贴板").to_string();
+                cx.defer(move |cx| toast::show(message, None, cx));
+            }
+            return;
         }
         self.close(window, cx);
     }
@@ -387,7 +449,6 @@ impl CaptureView {
     /// Shown while choosing or adjusting the area.
     fn magnifying(&self) -> bool {
         !self.editor
-            && self.tool.is_none()
             && self.text.is_none()
             && (self.selection.is_none() || self.anchor.is_some() || self.grab.is_some())
     }
@@ -516,68 +577,96 @@ impl CaptureView {
         }
     }
 
+    /// Tools above and actions below, so that the toolbar has a known height
+    /// and fits the narrowest editor window.
     fn toolbar(&self, cx: &mut Context<Self>) -> Div {
         let primary = if cfg!(target_os = "macos") { "⌘" } else { "Ctrl+" };
-        let mut bar = div().flex().flex_wrap().items_center().gap_1().p_1().rounded_md().bg(rgb(BACKGROUND));
+        let row = || div().flex().flex_wrap().items_center().gap_1();
+        let mut tools = row();
         for (i, (tool, english, chinese)) in TOOLS.into_iter().enumerate() {
             let label = tr(english, chinese);
             let hint = format!("{label} ({})", i + 1);
-            bar = bar.child(
+            tools = tools.child(
                 button(("tool", i), label, self.tool == Some(tool))
                     .tooltip(tip(hint.into()))
                     .on_click(cx.listener(move |this, _, window, cx| this.toggle_tool(tool, window, cx))),
             );
         }
+        let mut actions = row();
         for (i, color) in COLORS.into_iter().enumerate() {
-            bar = bar.child(
+            // A ring around the chosen color stands out against every swatch.
+            actions = actions.child(
                 div()
                     .id(("color", i))
-                    .size_5()
+                    .size_6()
+                    .flex()
+                    .items_center()
+                    .justify_center()
                     .rounded_full()
-                    .cursor_pointer()
-                    .bg(rgb(color))
                     .border_2()
-                    .border_color(rgb(if i == self.color { ACCENT } else { 0x666666 }))
+                    .border_color(if i == self.color { rgb(TEXT) } else { rgba(0) })
+                    .cursor_pointer()
+                    .child(
+                        div()
+                            .size_4()
+                            .rounded_full()
+                            .border_1()
+                            .border_color(rgb(0x666666))
+                            .bg(rgb(color)),
+                    )
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.color = i;
+                        this.remember_style(cx);
                         cx.notify();
                     })),
             );
         }
         let width = format!("{}px", self.width as u32);
         let width_hint = tr("Thickness: mouse wheel", "粗细：滚轮调节").to_string();
-        bar.child(hinted("width", &width, width_hint, false).on_click(cx.listener(|this, _, _, cx| {
-            this.width = if this.width >= 8.0 { 2.0 } else { this.width + 2.0 };
-            cx.notify();
-        })))
-        .child(
-            hinted("undo", tr("Undo", "撤销"), format!("{primary}Z"), false)
-                .on_click(cx.listener(|t, _, w, cx| t.undo(w, cx))),
-        )
-        .child(
-            hinted("redo", tr("Redo", "重做"), format!("{primary}Shift+Z"), false)
-                .on_click(cx.listener(|t, _, w, cx| t.redo(w, cx))),
-        )
-        .child(
-            hinted("ocr", tr("OCR", "识别文字"), format!("{primary}O"), false)
-                .on_click(cx.listener(|t, _, w, cx| t.finish(Action::Ocr, w, cx))),
-        )
-        .child(
-            hinted("pin", tr("Pin", "贴图"), format!("{primary}T / F3"), false)
-                .on_click(cx.listener(|t, _, w, cx| t.finish(Action::Pin, w, cx))),
-        )
-        .child(
-            hinted("save", tr("Save", "保存"), format!("{primary}S"), false)
-                .on_click(cx.listener(|t, _, w, cx| t.finish(Action::Save, w, cx))),
-        )
-        .child(
-            hinted("copy", tr("Copy", "复制"), "Enter".to_string(), true)
-                .on_click(cx.listener(|t, _, w, cx| t.finish(Action::Copy, w, cx))),
-        )
-        .child(
-            hinted("cancel", "✕", "Esc".to_string(), false)
-                .on_click(cx.listener(|t, _, w, cx| t.close(w, cx))),
-        )
+        actions = actions
+            .child(hinted("width", &width, width_hint, false).on_click(cx.listener(|this, _, _, cx| {
+                this.width = if this.width >= 8.0 { 2.0 } else { this.width + 2.0 };
+                this.remember_style(cx);
+                cx.notify();
+            })))
+            .child(
+                hinted("undo", tr("Undo", "撤销"), format!("{primary}Z"), false)
+                    .on_click(cx.listener(|t, _, w, cx| t.undo(w, cx))),
+            )
+            .child(
+                hinted("redo", tr("Redo", "重做"), format!("{primary}Shift+Z"), false)
+                    .on_click(cx.listener(|t, _, w, cx| t.redo(w, cx))),
+            )
+            .child(
+                hinted("ocr", tr("OCR", "识别文字"), format!("{primary}O"), false)
+                    .on_click(cx.listener(|t, _, w, cx| t.finish(Action::Ocr, w, cx))),
+            )
+            .child(
+                hinted("pin", tr("Pin", "贴图"), format!("{primary}T / F3"), false)
+                    .on_click(cx.listener(|t, _, w, cx| t.finish(Action::Pin, w, cx))),
+            )
+            .child(
+                hinted("save", tr("Save", "保存"), format!("{primary}S"), false)
+                    .on_click(cx.listener(|t, _, w, cx| t.finish(Action::Save, w, cx))),
+            )
+            .child(
+                hinted("copy", tr("Copy", "复制"), "Enter".to_string(), true)
+                    .on_click(cx.listener(|t, _, w, cx| t.finish(Action::Copy, w, cx))),
+            )
+            .child(
+                hinted("cancel", "✕", "Esc".to_string(), false)
+                    .on_click(cx.listener(|t, _, w, cx| t.close(w, cx))),
+            );
+        div()
+            .flex()
+            .flex_col()
+            .gap_1()
+            .p_1()
+            .rounded_md()
+            .bg(rgb(BACKGROUND))
+            .occlude()
+            .child(tools)
+            .child(actions)
     }
 }
 
@@ -613,6 +702,8 @@ impl Render for CaptureView {
             .on_mouse_down(MouseButton::Right, cx.listener(Self::right_click))
             .on_mouse_move(cx.listener(Self::mouse_move))
             .on_mouse_up(MouseButton::Left, cx.listener(Self::mouse_up))
+            // A drag let go outside the window, or over the toolbar, still ends.
+            .on_mouse_up_out(MouseButton::Left, cx.listener(Self::mouse_up))
             .on_scroll(cx.listener(Self::scroll))
             // Only the monitor under the pointer shows a magnifier.
             .on_hover(cx.listener(|this, hovered: &bool, _, cx| {
@@ -661,10 +752,17 @@ impl Render for CaptureView {
                         .child(block(0.0, y0, x0, y1 - y0).bg(dim))
                         .child(block(x1, y0, view_w - x1, y1 - y0).bg(dim))
                         .child(frame)
+                        // The size, on its own backing so it reads over any picture.
                         .child(
-                            block(x0, (y0 - 22.0).max(0.0), 100.0, 20.0)
+                            div()
+                                .absolute()
+                                .left(px(x0))
+                                .top(px((y0 - 22.0).max(0.0)))
+                                .px_1()
+                                .rounded_sm()
+                                .bg(rgb(BACKGROUND))
                                 .text_xs()
-                                .text_color(rgb(0xffffff))
+                                .text_color(rgb(TEXT))
                                 .child(format!("{:.0} × {:.0}", s[2] - s[0], s[3] - s[1])),
                         );
                     for (h, v) in selection::HANDLES {
@@ -682,19 +780,30 @@ impl Render for CaptureView {
                     }
                 }
                 if self.anchor.is_none() && self.grab.is_none() {
-                    let width = view_w.min(760.0);
+                    // Below the selection, else above its size label, else inside it.
                     let top = if self.editor {
                         view_h - TOOLBAR
-                    } else if y1 + TOOLBAR * 2.0 < view_h {
-                        y1 + 8.0
+                    } else if y1 + TOOLBAR <= view_h {
+                        y1 + 4.0
+                    } else if y0 >= TOOLBAR + 22.0 {
+                        y0 - TOOLBAR - 22.0
                     } else {
-                        (y1 - TOOLBAR * 2.0).max(0.0)
+                        (y1 - TOOLBAR).max(0.0)
                     };
-                    let left = (x1 - width).clamp(0.0, (view_w - width).max(0.0));
-                    let toolbar = self.toolbar(cx);
-                    root = root.child(
-                        div().absolute().left(px(left)).top(px(top)).w(px(width)).occlude().child(toolbar),
-                    );
+                    // Flush with the selection's right edge where there is room,
+                    // otherwise with its left edge.
+                    let width = view_w.min(TOOLBAR_WIDTH);
+                    let from_right = x1 >= width;
+                    let left = if from_right { x1 - width } else { x0 };
+                    let holder = div()
+                        .absolute()
+                        .left(px(left.clamp(0.0, (view_w - width).max(0.0))))
+                        .top(px(top))
+                        .w(px(width))
+                        .flex()
+                        .flex_col();
+                    let holder = if from_right { holder.items_end() } else { holder.items_start() };
+                    root = root.child(holder.child(self.toolbar(cx)));
                 }
             }
         }

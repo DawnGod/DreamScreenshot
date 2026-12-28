@@ -3,7 +3,8 @@
 use std::path::{Path, PathBuf};
 
 use anyhow::Result;
-use rusqlite::{Connection, OptionalExtension, Row, params};
+use rusqlite::types::Value;
+use rusqlite::{Connection, OptionalExtension, Row, params, params_from_iter};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
@@ -99,7 +100,15 @@ pub struct Content {
     pub blob: Option<Vec<u8>>,
 }
 
+/// A deleted entry, held in memory so that the deletion can be undone.
+pub struct Removed {
+    pub id: i64,
+    row: Vec<Value>,
+}
+
 const COLUMNS: &str = "id, kind, text, thumb, meta, pinned, created_at";
+/// Every column, to put a deleted row back exactly as it was.
+const ROW: &str = "id, kind, text, html, blob, thumb, meta, search, hash, pinned, created_at";
 
 fn item(row: &Row) -> rusqlite::Result<Item> {
     Ok(Item {
@@ -242,6 +251,27 @@ impl Store {
         Ok(())
     }
 
+    /// Delete an entry and hand it back, for `restore`.
+    pub fn remove(&self, id: i64) -> Result<Option<Removed>> {
+        let found = self
+            .db
+            .query_row(&format!("SELECT {ROW} FROM items WHERE id = ?1"), [id], |row| {
+                (0..11usize).map(|i| row.get::<_, Value>(i)).collect::<rusqlite::Result<Vec<_>>>()
+            })
+            .optional()?;
+        self.delete(id)?;
+        Ok(found.map(|row| Removed { id, row }))
+    }
+
+    /// Put a removed entry back, unless the same content has returned since.
+    pub fn restore(&self, removed: &Removed) -> Result<()> {
+        self.db.execute(
+            &format!("INSERT OR IGNORE INTO items ({ROW}) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)"),
+            params_from_iter(removed.row.clone()),
+        )?;
+        Ok(())
+    }
+
     /// Remove records and compact the file so content does not linger.
     pub fn clear(&self, keep_pinned: bool) -> Result<()> {
         self.db.execute("DELETE FROM items WHERE ?1 = 0 OR pinned = 0", [keep_pinned])?;
@@ -301,6 +331,19 @@ mod tests {
         assert_eq!(store.list("", Filter::All).unwrap().len(), 1);
         store.clear(false).unwrap();
         assert!(store.list("", Filter::All).unwrap().is_empty());
+    }
+
+    #[test]
+    fn a_deletion_can_be_undone() {
+        let store = Store::init(Connection::open_in_memory().unwrap()).unwrap();
+        let id = store.add(text("once")).unwrap();
+        store.set_pinned(id, true).unwrap();
+        let removed = store.remove(id).unwrap().unwrap();
+        assert!(store.list("", Filter::All).unwrap().is_empty());
+        store.restore(&removed).unwrap();
+        let kept = store.list("once", Filter::Pinned).unwrap();
+        assert_eq!(kept.len(), 1);
+        assert_eq!(kept[0].id, id);
     }
 
     #[test]
